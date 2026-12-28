@@ -28,14 +28,14 @@ PRICE_LIMITS = {
 }
 
 BASE_TARGETS = {
-    "Common": 18,
-    "Uncommon": 20,
-    "Rare": 22,
-    "Epic": 24,
-    "TOTW": 25,
-    "UCL": 26,
-    "TOTS": 28,
-    "UNIQUE": 30,
+    "Common": 45,
+    "Uncommon": 44,
+    "Rare": 42,
+    "Epic": 40,
+    "TOTW": 39,
+    "UCL": 38,
+    "TOTS": 36,
+    "UNIQUE": 35,
 }
 
 try:
@@ -339,6 +339,63 @@ API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"
 PL_LEAGUE_ID = 39
 PL_SEASON = 2026  # Update to 2025 or 2026 depending on which season your API plan covers
 
+def fetch_espn_real_boxscore(ev_id, home_goals, away_goals):
+    url = f"https://espn.com{ev_id}"
+    try:
+        res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+        if res.status_code != 200:
+            return {}
+        data = res.json()
+    except Exception:
+        return {}
+
+    stats = {}
+    rosters = data.get("rosters", [])
+    for idx, team_roster in enumerate(rosters):
+        is_home = (team_roster.get("homeAway") == "home") or (idx == 0)
+        gc = int(away_goals if is_home else home_goals)
+        cs = (gc == 0)
+
+        for entry in team_roster.get("roster", []):
+            athlete = entry.get("athlete", {})
+            pname = athlete.get("displayName", "")
+            if not pname:
+                continue
+
+            is_starter = bool(entry.get("starter", False))
+            subbed_in = bool(entry.get("subbedIn", False))
+            if not is_starter and not subbed_in:
+                continue  # Unused sub -> 0 mins
+
+            pos_abbr = entry.get("position", {}).get("abbreviation", "MID")
+            pos = "GK" if pos_abbr == "G" else ("DEF" if "D" in pos_abbr else ("FWD" if "F" in pos_abbr else "MID"))
+
+            stat_vals = {s.get("name"): float(s.get("value", 0)) for s in entry.get("stats", [])}
+            mins = int(stat_vals.get("minutesPlayed", 90 if is_starter else 20))
+            goals = int(stat_vals.get("totalGoals", stat_vals.get("goals", 0)))
+            assists = int(stat_vals.get("goalAssists", stat_vals.get("assists", 0)))
+            sot = int(stat_vals.get("shotsOnTarget", 0))
+            kp = int(stat_vals.get("keyPasses", 0))
+            tkl = int(stat_vals.get("totalTackles", stat_vals.get("tackles", 0)))
+            yc = int(stat_vals.get("yellowCards", 0))
+            rc = int(stat_vals.get("redCards", 0))
+            card = "Red Card" if rc > 0 else ("Yellow Card" if yc > 0 else "None")
+
+            stat_entry = {
+                "starter": is_starter,
+                "mins": mins,
+                "goals": goals,
+                "assists": assists,
+                "sot": sot,
+                "kp": kp,
+                "tkl": tkl,
+                "card": card,
+            }
+            stat_entry["pts"] = calculate_sorare_points(pos, stat_entry, clean_sheet=cs, goals_conceded=gc)
+            stats[pname] = stat_entry
+
+    return stats
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def sync_real_pl_results(season=2026, api_key=None):
     existing_ids = {r.get("id") for r in (sb_select("match_results") or [])}
@@ -417,7 +474,7 @@ def sync_real_pl_results(season=2026, api_key=None):
                             custom_scorers.setdefault(assist_name, {"goals": 0, "assists": 0})
                             custom_scorers[assist_name]["assists"] += 1
 
-            p_stats = generate_match_player_stats(h_team, a_team, h_goals, a_goals, custom_scorers)
+            p_stats = fetch_espn_real_boxscore(ev_id, h_goals, a_goals)
 
             res_db = sb_upsert("match_results", {
                 "id": db_id,
@@ -436,6 +493,7 @@ def sync_real_pl_results(season=2026, api_key=None):
                 last_err = f"Supabase {res_db.status_code}: {res_db.text}"
 
     return newly_logged, f"DB rows: {len(existing_ids)} | Events scanned: {events_found} | Newly logged: {newly_logged} | Status: {last_err}"
+
 
 
 
@@ -559,6 +617,42 @@ def get_club_squad_mobile(team_id):
         pass
     return []
 
+def calculate_sorare_points(pos, stat_line, clean_sheet=False, goals_conceded=0):
+    mins = int(stat_line.get("mins", 0))
+    if mins <= 0:
+        return 0.0
+
+    goals = int(stat_line.get("goals", 0))
+    assists = int(stat_line.get("assists", 0))
+    sot = int(stat_line.get("sot", 0))
+    kp = int(stat_line.get("kp", 0))
+    tkl = int(stat_line.get("tkl", 0))
+    card = stat_line.get("card", "None")
+    is_starter = bool(stat_line.get("starter", mins >= 60))
+
+    # 1. DECISIVE SCORE (Base 35 starter / 25 sub; +/- 10 per decisive action)
+    decisive_level = goals + assists - (1 if card == "Red Card" else 0)
+    if is_starter:
+        ds = 35.0 + (decisive_level * 10.0)
+    else:
+        ds = (35.0 + ((decisive_level - 1) * 10.0)) if decisive_level > 0 else (25.0 + (decisive_level * 10.0))
+    ds = max(0.0, min(100.0, ds))
+
+    # 2. ALL-AROUND SCORE (Granular actions + clean sheet / disciplinary modifiers)
+    aas = (sot * 2.0) + (kp * 2.0) + (tkl * 1.5)
+    if pos == "GK":
+        aas += (5.0 if mins >= 60 else 2.0) + (10.0 if (clean_sheet and mins >= 60) else 0.0) - (goals_conceded * 2.0)
+    elif pos == "DEF":
+        aas += (5.0 if (clean_sheet and mins >= 60) else 0.0) - (goals_conceded * 1.0)
+    elif pos == "MID" and mins >= 60:
+        aas += 2.0
+
+    if card == "Yellow Card":
+        aas -= 3.0
+
+    return round(max(0.0, min(100.0, ds + aas)), 1)
+
+
 def generate_match_player_stats(home_team, away_team, home_goals, away_goals, custom_scorers=None):
     """Generates complete realistic match stats for starters and subs on both teams."""
     custom_scorers = custom_scorers or {}
@@ -606,10 +700,15 @@ def generate_match_player_stats(home_team, away_team, home_goals, away_goals, cu
             tkl = random.randint(1, 5) if pos in ("DEF", "MID") else random.randint(0, 2)
             card = "Yellow Card" if random.random() < 0.12 else "None"
 
-            stats[pname] = {
+            goals_against = away_goals if team_name == home_team else home_goals
+            cs = (goals_against == 0)
+            stat_entry = {
+                "starter": is_starter,
                 "mins": mins, "goals": g, "assists": a,
                 "sot": sot, "kp": kp, "tkl": tkl, "card": card,
             }
+            stat_entry["pts"] = calculate_sorare_points(pos, stat_entry, clean_sheet=cs, goals_conceded=goals_against)
+            stats[pname] = stat_entry
 
     return stats
 

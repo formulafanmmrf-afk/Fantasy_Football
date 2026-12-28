@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter
 import json
 import streamlit as st
 
-from game_core import log_match_to_db, sync_real_pl_results, sb_select
+from game_core import log_match_to_db, sync_real_pl_results, sb_select, calculate_sorare_points
 
 
 @st.cache_data(ttl=604800, show_spinner=False, persist="disk")
@@ -792,10 +792,12 @@ LEGACY_RARITY_MAP = {
 def get_card_stats(card):
     var = card.get("variant", "Common")
     clean_var = LEGACY_RARITY_MAP.get(var, var)
-    card["variant"] = clean_var  # Automatically upgrades legacy names in memory!
+    card["variant"] = clean_var
     style = CARD_STYLES.get(clean_var, CARD_STYLES["Common"])
-    level_bonus = (card.get("level", 1) - 1) * 2
-    final_target = card.get("base_target", 20) + level_bonus
+    base_tgt = BASE_TARGETS.get(clean_var, 45)
+    card["base_target"] = base_tgt
+    level_bonus = (card.get("level", 1) - 1) * 1
+    final_target = max(25, base_tgt - level_bonus)
     total_forgiveness = card.get("level", 1) - 1
     return final_target, total_forgiveness, style
 
@@ -842,8 +844,14 @@ def can_remove_card(card):
     return len(same_pos) > 1 and len(st.session_state.owned_cards) > 5
 
 BASE_TARGETS = {
-    "Common": 20, "Uncommon": 22, "Rare": 25, "Epic": 28,
-    "TOTW": 29, "UCL": 31, "TOTS": 33, "UNIQUE": 35
+    "Common": 45,
+    "Uncommon": 44,
+    "Rare": 42,
+    "Epic": 40,
+    "TOTW": 39,
+    "UCL": 38,
+    "TOTS": 36,
+    "UNIQUE": 35,
 }
 
 
@@ -2439,7 +2447,7 @@ if current_tab in ("🗓️ Schedule", "📅 SCHEDULE"):
     if not all_mws:
         st.info("No fixtures scheduled yet.")
     else:
-        cur_mw = st.session_state.get("matchweek", 1)
+        cur_mw = 17  # Temporary test lock to Matchweek 17
         default_idx = all_mws.index(cur_mw) if cur_mw in all_mws else 0
 
         f_col1, f_col2 = st.columns([1.2, 2])
@@ -2985,11 +2993,12 @@ def render_tactics_pitch_tab():
 
     # 5. Kickoff Button -> Computes & Saves All 5 Players' Match Stats
     if st.button("⚽ KICK OFF MATCHWEEK & CALCULATE 5-PLAYER STATS", use_container_width=True):
-        live_rows = sb_select("live_feed") or [] if match_mode == "Official Real Match Feed" else []
+        cur_mw = int(st.session_state.get("matchweek", 17))
+        mw_rows = [r for r in (sb_select("match_results") or []) if int(r.get("mw", 0)) == cur_mw] if match_mode == "Official Real Match Feed" else []
         feed_map = {}
-        for r in live_rows:
-            if r.get("id") != 99 and r.get("player_name"):
-                feed_map[str(r["player_name"]).lower()] = float(r.get("points", 0))
+        for r in mw_rows:
+            for pname, st_data in (r.get("player_stats") or {}).items():
+                feed_map[pname.lower()] = (st_data, r)
 
         player_reports = []
         total_squad_pts = 0.0
@@ -2999,20 +3008,41 @@ def render_tactics_pitch_tab():
             var = card.get("variant", "Common")
             pos = card.get("pos", "MID")
             lvl = int(card.get("level", 1))
-            base_tgt = int(card.get("base_target", BASE_TARGETS.get(var, 20)))
+            base_tgt = int(card.get("base_target", BASE_TARGETS.get(var, 40)))
             target = base_tgt + (6 if is_cap else 0)
             edition_bonus = {
                 "Common": 0, "Uncommon": 2, "Rare": 4, "Epic": 6,
                 "TOTW": 7, "UCL": 8, "TOTS": 9, "UNIQUE": 11,
             }.get(var, 0) + (lvl - 1)
 
-            p_lower = card["name"].lower()
-            matched_feed = next((pts for k, pts in feed_map.items() if k in p_lower or p_lower in k), None)
+            def match_player_stat(card_name, f_map):
+                c_clean = card_name.strip().lower()
+                if c_clean in f_map:
+                    return f_map[c_clean]
+                parts = c_clean.replace(".", "").split()
+                last = parts[-1] if parts else c_clean
+                first_init = parts[0][0] if len(parts) > 1 and parts[0] else ""
+                for k, val in f_map.items():
+                    k_parts = k.replace(".", "").split()
+                    k_last = k_parts[-1] if k_parts else k
+                    k_init = k_parts[0][0] if len(k_parts) > 1 and k_parts[0] else ""
+                    if last == k_last and (not first_init or not k_init or first_init == k_init):
+                        return val
+                return None
 
-            if match_mode == "Official Real Match Feed" and matched_feed is not None:
-                raw_pts = matched_feed
-                goals = int(raw_pts // 6)
-                assists = int((raw_pts % 6) // 3)
+            matched_entry = match_player_stat(card["name"], feed_map)
+
+            if match_mode == "Official Real Match Feed":
+                if matched_entry is not None:
+                    st_data, match_row = matched_entry
+                    goals = int(st_data.get("goals", 0))
+                    assists = int(st_data.get("assists", 0))
+                    is_home = card.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
+                    gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
+                    raw_pts = float(st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc))
+                else:
+                    goals, assists, raw_pts = 0, 0, 0.0
+
             else:
                 if pos == "GK":
                     saves = random.randint(1, 6)
