@@ -435,7 +435,7 @@ def sync_real_pl_results(season=2026, api_key=None):
             else:
                 last_err = f"Supabase {res_db.status_code}: {res_db.text}"
 
-    return newly_logged, f"Events scanned: {events_found} | Newly logged: {newly_logged} | Status: {last_err}"
+    return newly_logged, f"DB rows: {len(existing_ids)} | Events scanned: {events_found} | Newly logged: {newly_logged} | Status: {last_err}"
 
 
 
