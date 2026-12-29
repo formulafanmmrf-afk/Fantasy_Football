@@ -1331,6 +1331,12 @@ if int(st.session_state.get("matchweek", 1)) != live_mw:
 clean_club = st.session_state.club_name.split(" (")[0]
 my_logo = "https://" + "media.api-sports.io/football/teams/" + str(st.session_state.club_id) + ".png"
 
+live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
+if int(st.session_state.get("matchweek", 1)) != live_mw:
+    st.session_state.matchweek = live_mw
+    st.session_state.submitted_squad_mw = None
+    save_user_profile()
+
 hud_html = (
     '<div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; margin-bottom:20px;">'
     '<div style="background:rgba(11,18,32,0.92); border:1px solid #334155; border-top:3px solid #00E676; border-radius:10px; padding:12px; text-align:center;">'
@@ -1581,7 +1587,8 @@ if clicked_inspect:
     st.query_params.pop("inspect_var", None)
     st.query_params.pop("inspect_club", None)
 
-current_tab = active_nav if active_nav else st.session_state.active_nav
+current_tab = st.session_state.active_nav
+
 
 
 import uuid
@@ -2467,7 +2474,7 @@ if current_tab in ("🗓️ Schedule", "📅 SCHEDULE"):
     if not all_mws:
         st.info("No fixtures scheduled yet.")
     else:
-        cur_mw = 17  # Temporary test lock to Matchweek 17
+        cur_mw = int(st.session_state.get("matchweek", 18))
         default_idx = all_mws.index(cur_mw) if cur_mw in all_mws else 0
 
         f_col1, f_col2 = st.columns([1.2, 2])
@@ -3231,7 +3238,8 @@ def render_tactics_pitch_tab():
                 st.session_state.total_pts = round(float(st.session_state.get("total_pts", 0)) + float(report.get("total_pts", 0)), 1)
                 st.session_state[f"adv_committed_mw_{cur_mw}"] = True
 
-            st.session_state.matchweek = get_current_active_mw(st.session_state.get("scored_mw", 0))
+            st.session_state["scored_mw"] = cur_mw
+            st.session_state.matchweek = get_current_active_mw(cur_mw)
             st.session_state.submitted_squad_mw = None
             st.session_state.active_chip = "None"
             st.session_state.pop("last_report", None)
@@ -3241,8 +3249,11 @@ def render_tactics_pitch_tab():
             st.rerun()
 
 
+
+
 if current_tab == "🏟️ TACTICS & PITCH":
     render_tactics_pitch_tab()
+
 
 
 if current_tab == "🛒 SCOUT STORE":

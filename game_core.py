@@ -283,6 +283,7 @@ def load_user_profile(username):
     st.session_state.owned_cards = c_json.get("owned_cards", [])
     st.session_state.locked_stars = c_json.get("locked_stars", [])
     st.session_state.matchweek = int(c_json.get("matchweek", 1))
+    st.session_state.scored_mw = int(c_json.get("scored_mw", 0))
     st.session_state.total_pts = float(c_json.get("total_pts", 0))
     st.session_state.last_mw_score = float(c_json.get("last_mw_score", 0))
     st.session_state.last_mw_lineup = c_json.get("last_mw_lineup", [])
@@ -315,6 +316,7 @@ def save_user_profile():
         "owned_cards": st.session_state.get("owned_cards", []),
         "locked_stars": st.session_state.get("locked_stars", []),
         "matchweek": st.session_state.get("matchweek", 1),
+        "scored_mw": int(st.session_state.get("scored_mw", 0)),
         "total_pts": st.session_state.get("total_pts", 0),
         "last_mw_score": st.session_state.get("last_mw_score", 0),
         "last_mw_lineup": st.session_state.get("last_mw_lineup", []),
@@ -627,7 +629,7 @@ def get_mw_kickoff_times(mw_num):
     return sorted(kickoffs)
 
 def get_current_active_mw(scored_mw=0):
-    """Returns the current or upcoming Matchweek (1..38), holding on a finished MW until scored."""
+    """Returns the current or upcoming Matchweek (1..38), advancing immediately once scored."""
     logged_rows = sb_select("match_results") or []
     logged_by_mw = {}
     for r in logged_rows:
@@ -637,19 +639,25 @@ def get_current_active_mw(scored_mw=0):
     today_str = _dt.date.today().isoformat()
 
     for mw in range(1, 39):
+        if int(scored_mw) >= mw:
+            continue
+
         games = MOBILE_SCHEDULE.get(mw, [])
         if not games:
             continue
+
         is_done = (logged_by_mw.get(mw, 0) >= len(games))
         if is_done:
-            if mw >= 17 and int(scored_mw) < mw:
+            if mw >= 17:
                 return mw
             continue
+
         last_date = max(str(g.get("date", ""))[:10] for g in games)
         if last_date >= today_str:
             return mw
 
-    return 18
+    return min(38, max(18, int(scored_mw) + 1))
+
 
 
 def get_mw_completion_status(mw_num):
