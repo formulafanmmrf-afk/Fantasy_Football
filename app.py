@@ -2955,8 +2955,8 @@ def render_tactics_pitch_tab():
           save_user_profile()
           st.rerun()
 
-            # 3. Captaincy & Matchday Chip Controls (Disabled when locked)
-    c_cap, c_chip, c_mode = st.columns([1.4, 1.4, 1.2], gap="medium")
+                # 3. Captaincy & Matchday Chip Controls (Disabled when locked)
+    c_cap, c_chip = st.columns([1.4, 1.4], gap="medium")
     with c_cap:
         cap_uid = st.selectbox(
             "© Captain (2x Pts | +6 Target)",
@@ -2984,12 +2984,8 @@ def render_tactics_pitch_tab():
             st.session_state.active_chip = chip_choice
             save_user_profile()
 
-    with c_mode:
-        match_mode = st.selectbox(
-            "📡 Scoring Engine",
-            options=["Arcade Matchday Sim", "Official Real Match Feed"],
-            key="pitch_mode_sel",
-        )
+    match_mode = "Official Real Match Feed"
+
 
     # 4. Visual Turf Pitch Field
     st.markdown(
@@ -3085,38 +3081,18 @@ def render_tactics_pitch_tab():
 
                 matched_entry = match_player_stat(card["name"], feed_map)
 
-                if match_mode == "Official Real Match Feed":
-                    if matched_entry is not None:
-                        st_data, match_row = matched_entry
-                        goals = int(st_data.get("goals", 0))
-                        assists = int(st_data.get("assists", 0))
-                        is_home = card.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
-                        gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
-                        raw_pts = float(st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc))
-                    else:
-                        goals, assists, raw_pts = 0, 0, 0.0
+                if matched_entry is not None:
+                    st_data, match_row = matched_entry
+                    mins_played = int(st_data.get("mins", 0))
+                    goals = int(st_data.get("goals", 0))
+                    assists = int(st_data.get("assists", 0))
+                    is_home = card.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
+                    gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
+                    raw_pts = 0.0 if mins_played <= 0 else float(
+                        st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc)
+                    )
                 else:
-                    if pos == "GK":
-                        saves = random.randint(1, 6)
-                        clean_sheet = random.choice([True, False])
-                        goals, assists = 0, 0
-                        raw_pts = round(35.0 + saves * 2.0 + (10.0 if clean_sheet else 0.0), 1)
-                    elif pos == "DEF":
-                        tackles = random.randint(2, 7)
-                        clean_sheet = random.choice([True, False])
-                        goals = 1 if random.random() < 0.12 else 0
-                        assists = 1 if random.random() < 0.18 else 0
-                        raw_pts = round(35.0 + tackles * 1.5 + goals * 10 + assists * 10 + (6.0 if clean_sheet else 0.0), 1)
-                    elif pos == "MID":
-                        key_passes = random.randint(1, 6)
-                        goals = 1 if random.random() < 0.28 else 0
-                        assists = 1 if random.random() < 0.32 else 0
-                        raw_pts = round(37.0 + key_passes * 2.0 + goals * 10 + assists * 10, 1)
-                    else:
-                        shots_on = random.randint(1, 5)
-                        goals = random.choices([0, 1, 2], weights=[52, 36, 12])[0]
-                        assists = 1 if random.random() < 0.24 else 0
-                        raw_pts = round(35.0 + shots_on * 2.5 + goals * 10 + assists * 10, 1)
+                    goals, assists, raw_pts = 0, 0, 0.0
 
                 chip_bonus = 0.0
                 if chip_choice == "All-Out Attack (+4 FWD/MID)" and pos in ("FWD", "MID"):
