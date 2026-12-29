@@ -14,7 +14,22 @@ from PIL import Image, ImageDraw, ImageFilter
 import json
 import streamlit as st
 
-from game_core import log_match_to_db, sync_real_pl_results, sb_select, calculate_sorare_points
+from game_core import (
+    log_match_to_db,
+    sync_real_pl_results,
+    sb_select,
+    sb_insert,
+    sb_upsert,
+    sb_update,
+    sb_delete,
+    calculate_sorare_points,
+    load_user_profile,
+    save_user_profile,
+    get_mw_kickoff_times,
+    get_current_active_mw,
+    get_current_active_mw,
+    get_mw_completion_status,
+)
 
 
 @st.cache_data(ttl=604800, show_spinner=False, persist="disk")
@@ -486,8 +501,14 @@ def save_user_profile():
         "owned_cards": st.session_state.get("owned_cards", []),
         "locked_stars": st.session_state.get("locked_stars", []),
         "matchweek": st.session_state.get("matchweek", 1),
+        "scored_mw": st.session_state.get("scored_mw", 0),
         "total_pts": st.session_state.get("total_pts", 0),
         "last_mw_score": st.session_state.get("last_mw_score", 0),
+        "last_mw_lineup": st.session_state.get("last_mw_lineup", []),
+        "pitch_lineup": st.session_state.get("pitch_lineup", []),
+        "pitch_captain": st.session_state.get("pitch_captain", ""),
+        "active_chip": st.session_state.get("active_chip", "None"),
+        "submitted_squad_mw": st.session_state.get("submitted_squad_mw"),
         "next_opponent": list(st.session_state.get("next_opponent", ("Chelsea", 49))),
         "chips": st.session_state.get("chips", {"Iron Curtain": True, "Double XP": True, "All-Out Attack": True}),
     }
@@ -496,6 +517,7 @@ def save_user_profile():
         "coins": int(st.session_state.get("scouting_points", 0)),
         "cards_json": payload_dict,
     })
+
 
 CLUBS = {
     "Arsenal": 42,
@@ -1174,33 +1196,28 @@ if "game_started" not in st.session_state:
     # 1. AUTO-LOGIN: Only runs if ?user= is in the URL AND you didn't just click Log Out!
     saved_user = st.query_params.get("user", "").strip()
     if saved_user and not st.session_state.get("just_logged_out", False):
-        existing_rows = sb_select("players_save", "username", saved_user)
-        if existing_rows and "owned_cards" in existing_rows[0].get("cards_json", {}):
-            row = existing_rows[0]
-            saved = row["cards_json"]
+        if load_user_profile(saved_user) and st.session_state.get("owned_cards"):
             st.session_state.game_started = True
-            st.session_state.username = saved_user
-            st.session_state.scouting_points = row["coins"]
-            st.session_state.club_name = saved["club_name"]
-            st.session_state.club_id = saved["club_id"]
-            st.session_state.owned_cards = saved["owned_cards"]
-            st.session_state.locked_stars = saved["locked_stars"]
-            st.session_state.matchweek = saved["matchweek"]
-            st.session_state.total_pts = saved["total_pts"]
 
             if st.query_params.get("inspect_uid"):
-               st.session_state.active_nav = "🃏 MY COLLECTION"
-               st.session_state.modal_card_uid = st.query_params.get("inspect_uid")
-               st.query_params.pop("inspect_uid", None)
-               st.query_params.pop("nav", None)
-               st.session_state.game_started = True
+                st.session_state.active_nav = "🃏 MY COLLECTION"
+                st.session_state.modal_card_uid = st.query_params.get("inspect_uid")
+                st.query_params.pop("inspect_uid", None)
+                st.query_params.pop("nav", None)
             if st.query_params.get("open_sbc"):
                 st.session_state.active_nav = "🧩 SBCs"
                 st.session_state.selected_sbc_id = st.query_params.get("open_sbc")
                 st.session_state.sbc_picked_uids = []
                 st.session_state.sbc_screen = "build"
                 st.query_params.pop("open_sbc", None)
-            st.rerun()            
+
+            pl_ids = set(CLUBS.values())
+            saved_opp = tuple(st.session_state.get("next_opponent", ("Chelsea", 49)))
+            if saved_opp[1] not in pl_ids:
+                saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != st.session_state.club_id])
+            st.session_state.next_opponent = saved_opp
+            st.rerun()
+    
 
             pl_ids = set(CLUBS.values())
             saved_opp = tuple(saved["next_opponent"])
@@ -1305,6 +1322,12 @@ if "game_started" not in st.session_state:
             st.rerun()
     st.stop()
 
+live_mw = get_current_active_mw()
+if int(st.session_state.get("matchweek", 1)) != live_mw:
+    st.session_state.matchweek = live_mw
+    st.session_state.submitted_squad_mw = None
+    save_user_profile()
+
 clean_club = st.session_state.club_name.split(" (")[0]
 my_logo = "https://" + "media.api-sports.io/football/teams/" + str(st.session_state.club_id) + ".png"
 
@@ -1357,27 +1380,20 @@ def parse_fixture_kickoff(raw_dt):
 def get_mw_lock_status(mw_num=None):
     if mw_num is None:
         mw_num = int(st.session_state.get("matchweek", 1))
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = _dt.datetime.now(_dt.timezone.utc)
     is_manually_submitted = (st.session_state.get("submitted_squad_mw") == mw_num)
 
-    fixtures = []
-    if "get_matchweek_fixtures" in globals():
-        fixtures = get_matchweek_fixtures(mw_num) or []
-    elif "SCHEDULE_DATA" in globals() and isinstance(SCHEDULE_DATA, dict):
-        fixtures = SCHEDULE_DATA.get(mw_num, []) or SCHEDULE_DATA.get(str(mw_num), [])
-
-    kickoffs = [
-        parsed for f in fixtures
-        if isinstance(f, dict)
-        and (parsed := parse_fixture_kickoff(f.get("kickoff") or f.get("date") or f.get("utcDate") or f.get("datetime")))
-    ]
+    kickoffs = get_mw_kickoff_times(mw_num)
     first_kickoff = min(kickoffs) if kickoffs else None
-    lock_deadline = (first_kickoff - datetime.timedelta(minutes=SQUAD_LOCK_BUFFER_MINUTES)) if first_kickoff else None
-    is_deadline_passed = bool(lock_deadline and now >= lock_deadline)
+    lock_deadline = (first_kickoff - _dt.timedelta(minutes=SQUAD_LOCK_BUFFER_MINUTES)) if first_kickoff else None
+
+    # Also lock if any game in this Matchweek is within 60 mins of kickoff, live, or already finished
+    any_game_started_or_soon = any(now >= (ko - _dt.timedelta(minutes=SQUAD_LOCK_BUFFER_MINUTES)) for ko in kickoffs)
+    is_deadline_passed = bool((lock_deadline and now >= lock_deadline) or any_game_started_or_soon)
     is_locked = is_deadline_passed or is_manually_submitted
 
     if is_deadline_passed:
-        status_label = f"MATCHWEEK {mw_num} LOCKED — DEADLINE PASSED (60M BEFORE FIRST KICKOFF)"
+        status_label = f"MATCHWEEK {mw_num} LOCKED — DEADLINE PASSED (60M BEFORE KICKOFF)"
     elif is_manually_submitted:
         status_label = f"MATCHWEEK {mw_num} SQUAD SUBMITTED & LOCKED"
     elif lock_deadline:
@@ -1397,6 +1413,7 @@ def get_mw_lock_status(mw_num=None):
         "first_kickoff": first_kickoff,
         "status_label": status_label,
     }
+
 
 nav_options = [
     "🏠 MAIN",
@@ -2266,6 +2283,9 @@ def is_card_locked_in_squad(card):
             return True
     return False
 
+if active_nav:
+    st.session_state.active_nav = active_nav
+
 # MENU 1: CLUBHOUSE WITH OFFICIAL TEAM LOGOS
 if current_tab == "🏠 MAIN":
     if st.button("🚪 Save & Switch Manager"):
@@ -2832,7 +2852,8 @@ def render_squad_submission_bar(active_lineup):
                 st.session_state.submitted_squad_mw = lock_info["mw"]
                 st.session_state.last_mw_lineup = list(active_lineup)
                 save_user_profile()
-                st.rerun(scope="fragment")
+                st.rerun()
+
             if not ready:
                 st.caption("Select all 5 starting players before submitting your Matchweek squad.")
         else:
@@ -2843,7 +2864,8 @@ def render_squad_submission_bar(active_lineup):
                 if st.button("EDIT SQUAD (BEFORE DEADLINE)", use_container_width=True, key="btn_unlock_mw_squad"):
                     st.session_state.submitted_squad_mw = None
                     save_user_profile()
-                    st.rerun(scope="fragment")
+                    st.rerun()
+
     else:
         st.warning("The 60-minute pre-kickoff deadline has passed. Squad changes are frozen until the next Matchweek.")
 
@@ -2886,7 +2908,7 @@ def render_tactics_pitch_tab():
     slot_labels = ["GK", "DEF", "MID", "FWD", "FLEX"]
     active_cards = [uid_map[u] for u in st.session_state.pitch_lineup if u in uid_map]
 
-    # Squad Submission Banner & Lock State (blocks edits 60m before first kickoff or after manual submit)
+    # Squad Submission Banner & Lock State
     squad_locked = render_squad_submission_bar(active_cards)
 
     # 2. Interactive 5-Slot Lineup Selector
@@ -2920,14 +2942,13 @@ def render_tactics_pitch_tab():
                 new_lineup[i] = chosen_uid
 
         if not squad_locked and new_lineup != st.session_state.pitch_lineup:
-            st.session_state.pitch_lineup = new_lineup
-            if st.session_state.pitch_captain not in new_lineup:
-                st.session_state.pitch_captain = new_lineup[0]
-            st.rerun(scope="fragment")
+          st.session_state.pitch_lineup = new_lineup
+          if st.session_state.pitch_captain not in new_lineup:
+              st.session_state.pitch_captain = new_lineup[0]
+          save_user_profile()
+          st.rerun()
 
-    active_cards = [uid_map[u] for u in st.session_state.pitch_lineup if u in uid_map]
-
-    # 3. Captaincy & Matchday Chip Controls (Disabled when locked)
+            # 3. Captaincy & Matchday Chip Controls (Disabled when locked)
     c_cap, c_chip, c_mode = st.columns([1.4, 1.4, 1.2], gap="medium")
     with c_cap:
         cap_uid = st.selectbox(
@@ -2938,18 +2959,23 @@ def render_tactics_pitch_tab():
             key="pitch_cap_sel",
             disabled=squad_locked,
         )
-        if not squad_locked:
+        if not squad_locked and cap_uid != st.session_state.pitch_captain:
             st.session_state.pitch_captain = cap_uid
+            save_user_profile()
 
     with c_chip:
+        chip_options = ["None", "Triple Captain (2.5x)", "All-Out Attack (+4 FWD/MID)", "Park the Bus (+5 GK/DEF)"]
+        curr_chip = st.session_state.active_chip if st.session_state.active_chip in chip_options else "None"
         chip_choice = st.selectbox(
             "⚡ Matchday Chip (1x per Matchweek)",
-            options=["None", "Triple Captain (2.5x)", "All-Out Attack (+4 FWD/MID)", "Park the Bus (+5 GK/DEF)"],
+            options=chip_options,
+            index=chip_options.index(curr_chip),
             key="pitch_chip_sel",
             disabled=squad_locked,
         )
-        if not squad_locked:
+        if not squad_locked and chip_choice != st.session_state.active_chip:
             st.session_state.active_chip = chip_choice
+            save_user_profile()
 
     with c_mode:
         match_mode = st.selectbox(
@@ -2991,29 +3017,34 @@ def render_tactics_pitch_tab():
             )
             render_collectible_card(card, locked=squad_locked, clickable_uid=card["uid"], compact=True)
 
-    # 5. Kickoff Button -> Computes & Saves All 5 Players' Match Stats
-    if st.button("⚽ KICK OFF MATCHWEEK & CALCULATE 5-PLAYER STATS", use_container_width=True):
-        cur_mw = int(st.session_state.get("matchweek", 17))
-        mw_rows = [r for r in (sb_select("match_results") or []) if int(r.get("mw", 0)) == cur_mw] if match_mode == "Official Real Match Feed" else []
-        feed_map = {}
-        for r in mw_rows:
-            for pname, st_data in (r.get("player_stats") or {}).items():
-                feed_map[pname.lower()] = (st_data, r)
+    # 5. Kickoff Button -> Computes & Saves All 5 Players' Match Stats (1x per Matchweek)
+    cur_mw = int(st.session_state.get("matchweek", 17))
+    already_scored_this_mw = (int(st.session_state.get("scored_mw", 0)) == cur_mw)
+    logged_cnt, total_cnt, is_mw_complete = get_mw_completion_status(cur_mw)
 
-        player_reports = []
-        total_squad_pts = 0.0
+    if already_scored_this_mw:
+        st.info(f"✅ Matchweek {cur_mw} has already been scored and rewarded. Review your report below and click **Save Score & Advance to Main**.")
+    elif not is_mw_complete:
+        st.warning(f"⏳ Waiting for all Matchweek {cur_mw} games to finish (**{logged_cnt}/{total_cnt}** completed). Kickoff unlocks automatically once all {total_cnt} matches are `FINAL`!")
+        st.button(
+            f"🔒 KICK OFF LOCKED ({logged_cnt}/{total_cnt} GAMES FINISHED)",
+            key="btn_kickoff_mw_locked",
+            disabled=True,
+            use_container_width=True,
+        )
+    else:
+        if st.button("⚽ KICK OFF MATCHWEEK & CALCULATE 5-PLAYER STATS", key="btn_kickoff_mw_stats", use_container_width=True):
 
-        for idx, card in enumerate(active_cards):
-            is_cap = card["uid"] == st.session_state.pitch_captain
-            var = card.get("variant", "Common")
-            pos = card.get("pos", "MID")
-            lvl = int(card.get("level", 1))
-            base_tgt = int(card.get("base_target", BASE_TARGETS.get(var, 40)))
-            target = base_tgt + (6 if is_cap else 0)
-            edition_bonus = {
-                "Common": 0, "Uncommon": 2, "Rare": 4, "Epic": 6,
-                "TOTW": 7, "UCL": 8, "TOTS": 9, "UNIQUE": 11,
-            }.get(var, 0) + (lvl - 1)
+            sb_select.clear()
+            all_match_rows = sb_select("match_results") or []
+            mw_rows = [r for r in all_match_rows if int(r.get("mw", 0)) == cur_mw]
+            if not mw_rows and match_mode == "Official Real Match Feed":
+                mw_rows = [r for r in all_match_rows if int(r.get("mw", 0)) == 17]
+
+            feed_map = {}
+            for r in mw_rows:
+                for pname, st_data in (r.get("player_stats") or {}).items():
+                    feed_map[pname.lower()] = (st_data, r)
 
             def match_player_stat(card_name, f_map):
                 c_clean = card_name.strip().lower()
@@ -3030,88 +3061,108 @@ def render_tactics_pitch_tab():
                         return val
                 return None
 
-            matched_entry = match_player_stat(card["name"], feed_map)
+            player_reports = []
+            total_squad_pts = 0.0
 
-            if match_mode == "Official Real Match Feed":
-                if matched_entry is not None:
-                    st_data, match_row = matched_entry
-                    goals = int(st_data.get("goals", 0))
-                    assists = int(st_data.get("assists", 0))
-                    is_home = card.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
-                    gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
-                    raw_pts = float(st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc))
+            for idx, card in enumerate(active_cards):
+                is_cap = card["uid"] == st.session_state.pitch_captain
+                var = card.get("variant", "Common")
+                pos = card.get("pos", "MID")
+                lvl = int(card.get("level", 1))
+                base_tgt = int(card.get("base_target", BASE_TARGETS.get(var, 45)))
+                target = max(25, base_tgt - (lvl - 1)) + (6 if is_cap else 0)
+                edition_bonus = {
+                    "Common": 0, "Uncommon": 2, "Rare": 4, "Epic": 6,
+                    "TOTW": 7, "UCL": 8, "TOTS": 9, "UNIQUE": 11,
+                }.get(var, 0) + (lvl - 1)
+
+                matched_entry = match_player_stat(card["name"], feed_map)
+
+                if match_mode == "Official Real Match Feed":
+                    if matched_entry is not None:
+                        st_data, match_row = matched_entry
+                        goals = int(st_data.get("goals", 0))
+                        assists = int(st_data.get("assists", 0))
+                        is_home = card.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
+                        gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
+                        raw_pts = float(st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc))
+                    else:
+                        goals, assists, raw_pts = 0, 0, 0.0
                 else:
-                    goals, assists, raw_pts = 0, 0, 0.0
+                    if pos == "GK":
+                        saves = random.randint(1, 6)
+                        clean_sheet = random.choice([True, False])
+                        goals, assists = 0, 0
+                        raw_pts = round(35.0 + saves * 2.0 + (10.0 if clean_sheet else 0.0), 1)
+                    elif pos == "DEF":
+                        tackles = random.randint(2, 7)
+                        clean_sheet = random.choice([True, False])
+                        goals = 1 if random.random() < 0.12 else 0
+                        assists = 1 if random.random() < 0.18 else 0
+                        raw_pts = round(35.0 + tackles * 1.5 + goals * 10 + assists * 10 + (6.0 if clean_sheet else 0.0), 1)
+                    elif pos == "MID":
+                        key_passes = random.randint(1, 6)
+                        goals = 1 if random.random() < 0.28 else 0
+                        assists = 1 if random.random() < 0.32 else 0
+                        raw_pts = round(37.0 + key_passes * 2.0 + goals * 10 + assists * 10, 1)
+                    else:
+                        shots_on = random.randint(1, 5)
+                        goals = random.choices([0, 1, 2], weights=[52, 36, 12])[0]
+                        assists = 1 if random.random() < 0.24 else 0
+                        raw_pts = round(35.0 + shots_on * 2.5 + goals * 10 + assists * 10, 1)
 
-            else:
-                if pos == "GK":
-                    saves = random.randint(1, 6)
-                    clean_sheet = random.choice([True, False])
-                    goals, assists = 0, 0
-                    raw_pts = round(4.0 + saves * 1.5 + (6.0 if clean_sheet else 0.0), 1)
-                elif pos == "DEF":
-                    tackles = random.randint(2, 7)
-                    clean_sheet = random.choice([True, False])
-                    goals = 1 if random.random() < 0.12 else 0
-                    assists = 1 if random.random() < 0.18 else 0
-                    raw_pts = round(4.0 + tackles * 1.1 + goals * 6 + assists * 3 + (5.0 if clean_sheet else 0.0), 1)
-                elif pos == "MID":
-                    key_passes = random.randint(1, 6)
-                    goals = 1 if random.random() < 0.28 else 0
-                    assists = 1 if random.random() < 0.32 else 0
-                    raw_pts = round(5.0 + key_passes * 1.2 + goals * 5 + assists * 3, 1)
+                chip_bonus = 0.0
+                if chip_choice == "All-Out Attack (+4 FWD/MID)" and pos in ("FWD", "MID"):
+                    chip_bonus = 4.0
+                elif chip_choice == "Park the Bus (+5 GK/DEF)" and pos in ("GK", "DEF"):
+                    chip_bonus = 5.0
+
+                if raw_pts <= 0:
+                    subtotal = 0.0
                 else:
-                    shots_on = random.randint(1, 5)
-                    goals = random.choices([0, 1, 2], weights=[52, 36, 12])[0]
-                    assists = 1 if random.random() < 0.24 else 0
-                    raw_pts = round(4.5 + shots_on * 1.3 + goals * 5 + assists * 3, 1)
+                    subtotal = raw_pts + edition_bonus + chip_bonus
 
-            chip_bonus = 0.0
-            if chip_choice == "All-Out Attack (+4 FWD/MID)" and pos in ("FWD", "MID"):
-                chip_bonus = 4.0
-            elif chip_choice == "Park the Bus (+5 GK/DEF)" and pos in ("GK", "DEF"):
-                chip_bonus = 5.0
+                mult = 2.5 if (is_cap and chip_choice == "Triple Captain (2.5x)") else (2.0 if is_cap else 1.0)
+                final_pts = round(subtotal * mult, 1)
+                hit_target = final_pts >= target
 
-            subtotal = raw_pts + edition_bonus + chip_bonus
-            mult = 2.5 if (is_cap and chip_choice == "Triple Captain (2.5x)") else (2.0 if is_cap else 1.0)
-            final_pts = round(subtotal * mult, 1)
-            hit_target = final_pts >= target
+                card["xp"] = int(card.get("xp", 0)) + 25
+                if card["xp"] >= 100:
+                    card["level"] = lvl + 1
+                    card["xp"] -= 100
 
-            card["xp"] = int(card.get("xp", 0)) + 25
-            if card["xp"] >= 100:
-                card["level"] = lvl + 1
-                card["xp"] -= 100
+                total_squad_pts = round(total_squad_pts + final_pts, 1)
+                player_reports.append({
+                    "name": card["name"],
+                    "pos": pos,
+                    "variant": var,
+                    "is_cap": is_cap,
+                    "goals": goals,
+                    "assists": assists,
+                    "raw_pts": raw_pts,
+                    "bonus": 0 if raw_pts <= 0 else (edition_bonus + chip_bonus),
+                    "target": target,
+                    "hit_target": hit_target,
+                    "pts": final_pts,
+                })
 
-            total_squad_pts = round(total_squad_pts + final_pts, 1)
-            player_reports.append({
-                "name": card["name"],
-                "pos": pos,
-                "variant": var,
-                "is_cap": is_cap,
-                "goals": goals,
-                "assists": assists,
-                "raw_pts": raw_pts,
-                "bonus": edition_bonus + chip_bonus,
-                "target": target,
-                "hit_target": hit_target,
-                "pts": final_pts,
-            })
-
-        coins_earned = min(45, max(25, int(total_squad_pts // 4)))
-        st.session_state.scouting_points = int(st.session_state.get("scouting_points", 0)) + coins_earned
-        st.session_state["last_mw_score"] = total_squad_pts
-        st.session_state["last_mw_lineup"] = [
-            {"name": r["name"], "pos": r["pos"], "pts": r["pts"]} for r in player_reports
-        ]
-        st.session_state["last_report"] = {
-            "mode": match_mode,
-            "chip": chip_choice,
-            "total_pts": total_squad_pts,
-            "coins_earned": coins_earned,
-            "players": player_reports,
-        }
-        save_user_profile()
-        st.rerun(scope="fragment")
+            coins_earned = min(45, max(25, int(total_squad_pts // 4)))
+            st.session_state.scouting_points = int(st.session_state.get("scouting_points", 0)) + coins_earned
+            st.session_state["scored_mw"] = cur_mw
+            st.session_state["last_mw_score"] = total_squad_pts
+            st.session_state["last_mw_lineup"] = [
+                {"name": r["name"], "pos": r["pos"], "pts": r["pts"]} for r in player_reports
+            ]
+            st.session_state["last_report"] = {
+                "mw": cur_mw,
+                "mode": match_mode,
+                "chip": chip_choice,
+                "total_pts": total_squad_pts,
+                "coins_earned": coins_earned,
+                "players": player_reports,
+            }
+            save_user_profile()
+            st.rerun()
 
     # 6. Persistent Post-Match 5-Player Results & Stats Breakdown
     report = st.session_state.get("last_report")
@@ -3174,12 +3225,24 @@ def render_tactics_pitch_tab():
                     unsafe_allow_html=True,
                 )
 
+        st.write("")
+        if st.button("➡️ SAVE SCORE & ADVANCE TO MAIN", key="btn_advance_to_main", type="primary", use_container_width=True):
+            if not st.session_state.get(f"adv_committed_mw_{cur_mw}", False):
+                st.session_state.total_pts = round(float(st.session_state.get("total_pts", 0)) + float(report.get("total_pts", 0)), 1)
+                st.session_state[f"adv_committed_mw_{cur_mw}"] = True
+
+            st.session_state.matchweek = get_current_active_mw(st.session_state.get("scored_mw", 0))
+            st.session_state.submitted_squad_mw = None
+            st.session_state.active_chip = "None"
+            st.session_state.pop("last_report", None)
+            st.session_state.active_nav = "🏠 MAIN"
+            st.session_state["main_nav_bar"] = "🏠 MAIN"
+            save_user_profile()
+            st.rerun()
+
+
 if current_tab == "🏟️ TACTICS & PITCH":
-    st.caption("DEBUG: Router reached TACTICS & PITCH")
-    try:
-        render_tactics_pitch_tab()
-    except Exception as e:
-        st.exception(e)
+    render_tactics_pitch_tab()
 
 
 if current_tab == "🛒 SCOUT STORE":

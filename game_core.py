@@ -339,18 +339,18 @@ API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"
 PL_LEAGUE_ID = 39
 PL_SEASON = 2026  # Update to 2025 or 2026 depending on which season your API plan covers
 
-def fetch_espn_real_boxscore(ev_id, home_goals, away_goals):
-    url = f"https://espn.com{ev_id}"
+def fetch_espn_real_boxscore(ev_id, home_team, away_team, home_goals, away_goals, custom_scorers=None):
+    host = "site.api." + "espn.com"
+    url = f"https://{host}/apis/site/v2/sports/soccer/eng.1/summary?event={ev_id}"
+    stats = {}
+
     try:
         res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-        if res.status_code != 200:
-            return {}
-        data = res.json()
+        data = res.json() if res.status_code == 200 else {}
     except Exception:
-        return {}
+        data = {}
 
-    stats = {}
-    rosters = data.get("rosters", [])
+    rosters = data.get("rosters") or []
     for idx, team_roster in enumerate(rosters):
         is_home = (team_roster.get("homeAway") == "home") or (idx == 0)
         gc = int(away_goals if is_home else home_goals)
@@ -365,7 +365,7 @@ def fetch_espn_real_boxscore(ev_id, home_goals, away_goals):
             is_starter = bool(entry.get("starter", False))
             subbed_in = bool(entry.get("subbedIn", False))
             if not is_starter and not subbed_in:
-                continue  # Unused sub -> 0 mins
+                continue
 
             pos_abbr = entry.get("position", {}).get("abbreviation", "MID")
             pos = "GK" if pos_abbr == "G" else ("DEF" if "D" in pos_abbr else ("FWD" if "F" in pos_abbr else "MID"))
@@ -377,24 +377,24 @@ def fetch_espn_real_boxscore(ev_id, home_goals, away_goals):
             sot = int(stat_vals.get("shotsOnTarget", 0))
             kp = int(stat_vals.get("keyPasses", 0))
             tkl = int(stat_vals.get("totalTackles", stat_vals.get("tackles", 0)))
+            saves = int(stat_vals.get("saves", 0))
             yc = int(stat_vals.get("yellowCards", 0))
             rc = int(stat_vals.get("redCards", 0))
             card = "Red Card" if rc > 0 else ("Yellow Card" if yc > 0 else "None")
 
             stat_entry = {
-                "starter": is_starter,
-                "mins": mins,
-                "goals": goals,
-                "assists": assists,
-                "sot": sot,
-                "kp": kp,
-                "tkl": tkl,
-                "card": card,
+                "starter": is_starter, "mins": mins, "goals": goals, "assists": assists,
+                "sot": sot, "kp": kp, "tkl": tkl, "saves": saves, "card": card,
             }
             stat_entry["pts"] = calculate_sorare_points(pos, stat_entry, clean_sheet=cs, goals_conceded=gc)
             stats[pname] = stat_entry
 
+    # Fallback if ESPN summary had no roster block: use real scorers/assists from scoreboard + squad starters (0 random goals!)
+    if not stats:
+        stats = generate_match_player_stats(home_team, away_team, 0, 0, custom_scorers or {})
+
     return stats
+
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def sync_real_pl_results(season=2026, api_key=None):
@@ -474,7 +474,8 @@ def sync_real_pl_results(season=2026, api_key=None):
                             custom_scorers.setdefault(assist_name, {"goals": 0, "assists": 0})
                             custom_scorers[assist_name]["assists"] += 1
 
-            p_stats = fetch_espn_real_boxscore(ev_id, h_goals, a_goals)
+            p_stats = fetch_espn_real_boxscore(ev_id, h_team, a_team, h_goals, a_goals, custom_scorers)
+
 
             res_db = sb_upsert("match_results", {
                 "id": db_id,
@@ -587,6 +588,79 @@ def build_mobile_schedule():
 
 MOBILE_SCHEDULE = build_mobile_schedule()
 
+@st.cache_data(ttl=900, show_spinner=False)
+def get_mw_kickoff_times(mw_num):
+    """Returns a list of UTC datetime kickoffs for the given Matchweek (ESPN live + schedule fallback)."""
+    mw_games = MOBILE_SCHEDULE.get(int(mw_num), [])
+    if not mw_games:
+        return []
+
+    dates_needed = sorted({g["date"].replace("-", "") for g in mw_games if g.get("date")})
+    host = "site.api." + "espn.com"
+    url_base = f"https://{host}/apis/site/v2/sports/soccer/eng.1/scoreboard"
+    kickoffs = []
+
+    for d_str in dates_needed:
+        try:
+            res = requests.get(f"{url_base}?dates={d_str}", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+            if res.status_code == 200:
+                for ev in res.json().get("events", []):
+                    raw_dt = ev.get("date", "")
+                    if raw_dt:
+                        dt = _dt.datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=_dt.timezone.utc)
+                        kickoffs.append(dt)
+        except Exception:
+            pass
+
+    if not kickoffs:
+        for g in mw_games:
+            d_txt = str(g.get("date", ""))[:10]
+            if len(d_txt) == 10:
+                try:
+                    dt = _dt.datetime.fromisoformat(f"{d_txt}T12:30:00+00:00")
+                    kickoffs.append(dt)
+                except ValueError:
+                    pass
+
+    return sorted(kickoffs)
+
+def get_current_active_mw(scored_mw=0):
+    """Returns the current or upcoming Matchweek (1..38), holding on a finished MW until scored."""
+    logged_rows = sb_select("match_results") or []
+    logged_by_mw = {}
+    for r in logged_rows:
+        m = int(r.get("mw", 0))
+        logged_by_mw[m] = logged_by_mw.get(m, 0) + 1
+
+    today_str = _dt.date.today().isoformat()
+
+    for mw in range(1, 39):
+        games = MOBILE_SCHEDULE.get(mw, [])
+        if not games:
+            continue
+        is_done = (logged_by_mw.get(mw, 0) >= len(games))
+        if is_done:
+            if mw >= 17 and int(scored_mw) < mw:
+                return mw
+            continue
+        last_date = max(str(g.get("date", ""))[:10] for g in games)
+        if last_date >= today_str:
+            return mw
+
+    return 18
+
+
+def get_mw_completion_status(mw_num):
+    """Returns (logged_count, total_games, is_complete) for the given Matchweek."""
+    mw_int = int(mw_num)
+    total_games = len(MOBILE_SCHEDULE.get(mw_int, [])) or 10
+    logged_rows = sb_select("match_results") or []
+    logged_count = sum(1 for r in logged_rows if int(r.get("mw", 0)) == mw_int)
+    return logged_count, total_games, (logged_count >= total_games)
+
+
 API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -627,10 +701,11 @@ def calculate_sorare_points(pos, stat_line, clean_sheet=False, goals_conceded=0)
     sot = int(stat_line.get("sot", 0))
     kp = int(stat_line.get("kp", 0))
     tkl = int(stat_line.get("tkl", 0))
+    saves = int(stat_line.get("saves", 0))
     card = stat_line.get("card", "None")
     is_starter = bool(stat_line.get("starter", mins >= 60))
 
-    # 1. DECISIVE SCORE (Base 35 starter / 25 sub; +/- 10 per decisive action)
+    # 1. DECISIVE SCORE (Base 35 starter / 25 sub; +/- 10 per decisive event)
     decisive_level = goals + assists - (1 if card == "Red Card" else 0)
     if is_starter:
         ds = 35.0 + (decisive_level * 10.0)
@@ -638,12 +713,18 @@ def calculate_sorare_points(pos, stat_line, clean_sheet=False, goals_conceded=0)
         ds = (35.0 + ((decisive_level - 1) * 10.0)) if decisive_level > 0 else (25.0 + (decisive_level * 10.0))
     ds = max(0.0, min(100.0, ds))
 
-    # 2. ALL-AROUND SCORE (Granular actions + clean sheet / disciplinary modifiers)
-    aas = (sot * 2.0) + (kp * 2.0) + (tkl * 1.5)
+    # 2. ALL-AROUND SCORE (Minutes progression + match actions)
+    aas = round(mins / 15.0, 1)  # Up to +6.0 pts for playing a full 90 mins
+    aas += (sot * 2.5) + (kp * 2.0) + (tkl * 1.5) + (saves * 2.0)
+
     if pos == "GK":
-        aas += (5.0 if mins >= 60 else 2.0) + (10.0 if (clean_sheet and mins >= 60) else 0.0) - (goals_conceded * 2.0)
+        if clean_sheet and mins >= 60:
+            aas += 10.0
+        aas -= goals_conceded * 2.0
     elif pos == "DEF":
-        aas += (5.0 if (clean_sheet and mins >= 60) else 0.0) - (goals_conceded * 1.0)
+        if clean_sheet and mins >= 60:
+            aas += 6.0
+        aas -= goals_conceded * 1.0
     elif pos == "MID" and mins >= 60:
         aas += 2.0
 
