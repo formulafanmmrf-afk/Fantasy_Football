@@ -1646,12 +1646,23 @@ def generate_pack_cards(pack_key: str) -> list:
             elig = [p for p in squad if any(tn in p["name"].lower() for tn in totw_names)] or squad
 
         if not elig:
-            elig = (
-                st.session_state.get("locked_stars")
-                or st.session_state.get("owned_cards")
-                or [{"uid": f"fb_{random.randint(1000,9999)}", "name": "B. Saka", "pos": "FWD", "club": "Arsenal", "team_id": 42, "photo": "", "num": 7}]
-            )
-        base_p = random.choice(elig)
+            fallback_pool = (st.session_state.get("locked_stars") or []) + (st.session_state.get("owned_cards") or [])
+            if chosen_var == "UCL":
+                elig = [
+                    p for p in fallback_pool
+                    if any(u.lower() in str(p.get("club", "")).lower() for u in UCL_CLUBS)
+                ] or [
+                    {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "B. Saka", "pos": "FWD", "club": "Arsenal", "team_id": 42, "photo": "", "num": 7},
+                    {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "M. Salah", "pos": "FWD", "club": "Liverpool", "team_id": 40, "photo": "", "num": 11},
+                    {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "E. Haaland", "pos": "FWD", "club": "Manchester City", "team_id": 50, "photo": "", "num": 9},
+                    {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "O. Watkins", "pos": "FWD", "club": "Aston Villa", "team_id": 66, "photo": "", "num": 11},
+                    {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "B. Fernandes", "pos": "MID", "club": "Manchester United", "team_id": 33, "photo": "", "num": 8},
+                ]
+            else:
+                elig = fallback_pool or [
+                    {"uid": f"fb_{random.randint(1000,9999)}", "name": "B. Saka", "pos": "FWD", "club": "Arsenal", "team_id": 42, "photo": "", "num": 7}
+                ]
+
 
 
 
@@ -2184,7 +2195,8 @@ def show_card_details_modal(card, is_owned=True):
     left_col, right_col = st.columns([1, 1.55], gap="large")
 
     with left_col:
-        render_collectible_card(card, locked=False, showcase=True)
+        render_collectible_card(card, locked=False, clickable_uid=None, compact=False)
+
 
     with right_col:
         st.markdown(f"## {card['name']}")
