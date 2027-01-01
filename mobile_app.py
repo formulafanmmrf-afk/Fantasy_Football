@@ -553,8 +553,70 @@ if tab == "🏠 Home":
     claimed_today = (st.session_state.get("last_daily_claim") == today_str)
     streak = int(st.session_state.get("daily_streak", 0))
 
-    st.markdown(f"**Daily Check-In** • Streak: `{streak} Days`")
-    if st.button("✅ Claimed Today (+20 Coins)" if claimed_today else "🎁 Claim Daily +20 Coins", disabled=claimed_today, type="primary", use_container_width=True):
+    my_tid = int(st.session_state.get("club_id", 42))
+    my_clean = str(club_name).split(" (")[0]
+    opp = st.session_state.get("next_opponent", ["Chelsea", 49])
+    opp_name = (opp[0] if isinstance(opp, (list, tuple)) else str(opp)).split(" (")[0]
+    opp_tid = int(opp[1]) if isinstance(opp, (list, tuple)) and len(opp) > 1 else 49
+
+    my_crest = f"https://api-sports.io{my_tid}.png"
+    opp_crest = f"https://api-sports.io{opp_tid}.png"
+
+    # 1. NEXT FIXTURE HERO CARD
+    fixture_html = (
+        f'<div style="background:linear-gradient(145deg,#131A26 0%,#0B0F17 100%);border:1px solid rgba(56,189,248,0.35);'
+        f'border-radius:14px;padding:14px 12px;margin-bottom:10px;text-align:center;">'
+        f'<div style="font-size:10px;font-weight:900;letter-spacing:1.5px;color:#38BDF8;margin-bottom:10px;">NEXT FIXTURE &bull; MATCHWEEK {mw_num}</div>'
+        f'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
+        f'<div style="flex:1;">'
+        f'<img src="{my_crest}" style="width:42px;height:42px;object-fit:contain;margin-bottom:4px;">'
+        f'<div style="font-size:12px;font-weight:900;color:#FFFFFF;line-height:1.2;">{my_clean}</div>'
+        f'</div>'
+        f'<div style="background:rgba(0,255,133,0.12);border:1px solid rgba(0,255,133,0.4);color:#00FF85;'
+        f'font-size:11px;font-weight:900;padding:4px 10px;border-radius:999px;">VS</div>'
+        f'<div style="flex:1;">'
+        f'<img src="{opp_crest}" style="width:42px;height:42px;object-fit:contain;margin-bottom:4px;">'
+        f'<div style="font-size:12px;font-weight:900;color:#FFFFFF;line-height:1.2;">{opp_name}</div>'
+        f'</div>'
+        f'</div>'
+        f'</div>'
+    )
+    st.markdown(fixture_html, unsafe_allow_html=True)
+
+    # 2. 3-STAT KPI STRIP
+    last_sc = float(st.session_state.get("last_mw_score", 0.0))
+    card_cnt = len(st.session_state.get("owned_cards", []))
+    skin_cnt = len(st.session_state.get("owned_skins", []))
+    kpi_html = (
+        f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">'
+        f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:10px 6px;text-align:center;">'
+        f'<div style="font-size:9px;font-weight:800;color:#94A3B8;">LAST MW</div>'
+        f'<div style="font-size:16px;font-weight:900;color:#00FF85;margin-top:2px;">{last_sc:.1f}</div></div>'
+        f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:10px 6px;text-align:center;">'
+        f'<div style="font-size:9px;font-weight:800;color:#94A3B8;">SQUAD</div>'
+        f'<div style="font-size:16px;font-weight:900;color:#FFFFFF;margin-top:2px;">🃏 {card_cnt}</div></div>'
+        f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:10px 6px;text-align:center;">'
+        f'<div style="font-size:9px;font-weight:800;color:#94A3B8;">SKINS</div>'
+        f'<div style="font-size:16px;font-weight:900;color:#F472B6;margin-top:2px;">🎨 {skin_cnt}</div></div>'
+        f'</div>'
+    )
+    st.markdown(kpi_html, unsafe_allow_html=True)
+
+    # 3. DAILY CHECK-IN STREAK CARD
+    streak_col = "#64748B" if claimed_today else "#FACC15"
+    checkin_html = (
+        f'<div style="background:#0F1218;border:1px solid {streak_col};border-radius:12px;padding:12px 14px;margin-bottom:8px;'
+        f'display:flex;justify-content:space-between;align-items:center;">'
+        f'<div>'
+        f'<div style="font-size:13px;font-weight:900;color:#FFFFFF;">🎁 Daily Login Reward</div>'
+        f'<div style="font-size:11px;color:#94A3B8;">Active Streak: <b style="color:#FACC15;">🔥 {streak} Days</b></div>'
+        f'</div>'
+        f'<div style="font-size:14px;font-weight:900;color:{streak_col};">+20 🪙</div>'
+        f'</div>'
+    )
+    st.markdown(checkin_html, unsafe_allow_html=True)
+
+    if st.button("✅ Claimed Today" if claimed_today else "🎁 Claim +20 Daily Coins", disabled=claimed_today, type="primary", use_container_width=True):
         st.session_state.coins = int(st.session_state.get("coins", 0)) + 20
         st.session_state.scouting_points = st.session_state.coins
         st.session_state.last_daily_claim = today_str
@@ -562,17 +624,21 @@ if tab == "🏠 Home":
         save_user_profile()
         st.rerun()
 
-    st.markdown("---")
-    opp = st.session_state.get("next_opponent", ["Chelsea", 49])
-    opp_name = opp[0] if isinstance(opp, (list, tuple)) else str(opp)
-    st.markdown(f"**Next Fixture (MW {mw_num}):** `{club_name}` vs `{opp_name}`")
-    st.markdown(f"**Last MW Score:** `{st.session_state.get('last_mw_score', 0):.1f} pts` • **Club Cards:** `{len(st.session_state.owned_cards)}` • **Skins:** `{len(st.session_state.get('owned_skins', []))}`")
+    # 4. CLUB CAPTAIN / STAR SPOTLIGHT
+    owned_list = st.session_state.get("owned_cards", [])
+    if owned_list:
+        rarity_rank = {"Common": 1, "Uncommon": 2, "Rare": 3, "Epic": 4, "TOTW": 5, "UCL": 6, "TOTS": 7, "UNIQUE": 8}
+        star_card = max(owned_list, key=lambda c: (rarity_rank.get(c.get("variant", "Common"), 1), int(c.get("level", 1))))
+        st.markdown("<div style='font-size:11px;font-weight:800;color:#94A3B8;letter-spacing:1px;margin:14px 0 6px 0;'>⭐ CLUB STAR SPOTLIGHT</div>", unsafe_allow_html=True)
+        render_mobile_card(star_card, badge="CLUB ACE", inspect_key="home_star_insp")
 
-    if st.button("Switch Manager / Log Out", use_container_width=True):
+    st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+    if st.button("🚪 Switch Manager / Log Out", use_container_width=True):
         for k in list(st.session_state.keys()):
             del st.session_state[k]
         st.query_params.clear()
         st.rerun()
+
 
 elif tab == "🃏 My Cards":
     pos_f = st.radio("Position", ["ALL", "GK", "DEF", "MID", "FWD"], horizontal=True)
