@@ -555,12 +555,46 @@ if tab == "🏠 Home":
 
     my_tid = int(st.session_state.get("club_id", 42))
     my_clean = str(club_name).split(" (")[0]
-    opp = st.session_state.get("next_opponent", ["Chelsea", 49])
-    opp_name = (opp[0] if isinstance(opp, (list, tuple)) else str(opp)).split(" (")[0]
-    opp_tid = int(opp[1]) if isinstance(opp, (list, tuple)) and len(opp) > 1 else 49
+    def _clean_team(n):
+        s = str(n).split(" (")[0].strip().lower()
+        aliases = {
+            "tottenham hotspur": "tottenham", "spurs": "tottenham",
+            "brighton & hove albion": "brighton", "manchester united": "man united",
+            "man utd": "man united", "manchester city": "man city",
+            "newcastle united": "newcastle", "west ham united": "west ham",
+            "wolverhampton wanderers": "wolves", "wolverhampton": "wolves",
+            "nottingham forest": "nott'm forest", "leeds united": "leeds",
+            "hull city": "hull", "coventry city": "coventry",
+        }
+        return aliases.get(s, s)
+
+    my_tid = int(st.session_state.get("club_id", 42))
+    my_clean = str(club_name).split(" (")[0].strip()
+    my_norm = _clean_team(my_clean)
+
+    opp_name, opp_tid = "", 0
+    for g in MOBILE_SCHEDULE.get(int(mw_num), []):
+        h_norm, a_norm = _clean_team(g["home"]), _clean_team(g["away"])
+        if my_norm == h_norm or my_norm in h_norm or h_norm in my_norm:
+            opp_name = g["away"]
+            break
+        if my_norm == a_norm or my_norm in a_norm or a_norm in my_norm:
+            opp_name = g["home"]
+            break
+
+    if opp_name:
+        opp_norm = _clean_team(opp_name)
+        for c_label, c_id in CLUBS.items():
+            c_norm = _clean_team(c_label)
+            if opp_norm == c_norm or opp_norm in c_norm or c_norm in opp_norm:
+                opp_tid = int(c_id)
+                break
+    else:
+        opp_name = "TBD"
 
     my_crest = "https://" + f"media.api-sports.io/football/teams/{my_tid}.png"
-    opp_crest = "https://" + f"media.api-sports.io/football/teams/{opp_tid}.png"
+    opp_crest = ("https://" + f"media.api-sports.io/football/teams/{opp_tid}.png") if opp_tid else my_crest
+
 
     # 1. NEXT FIXTURE HERO CARD
     fixture_html = (
@@ -1094,15 +1128,50 @@ elif tab == "👤 Profiles":
                     render_mobile_card(sc)
 
 elif tab == "📅 Schedule":
-    sel_mw = st.selectbox("Matchweek", sorted(MOBILE_SCHEDULE.keys()), index=max(0, min(37, int(mw_num) - 1)), format_func=lambda m: f"Matchweek {m}")
-    for g in MOBILE_SCHEDULE.get(sel_mw, []):
+    sel_mw = st.selectbox("Matchweek", list(range(1, 39)), index=max(0, min(37, int(mw_num) - 1)), format_func=lambda m: f"Matchweek {m}")
+
+    def _norm_club(n):
+        s = str(n).strip().lower()
+        aliases = {
+            "man united": "manchester united", "man utd": "manchester united",
+            "man city": "manchester city", "spurs": "tottenham",
+            "tottenham hotspur": "tottenham", "nott'm forest": "nottingham forest",
+            "ipswich town": "ipswich",
+            "newcastle united": "newcastle", "brighton & hove albion": "brighton",
+            "leeds united": "leeds", "hull city": "hull", "coventry city": "coventry",
+        }
+        return aliases.get(s, s)
+
+    all_res = sb_select("match_results") or []
+    logged_map = {}
+    for r in all_res:
+        if int(r.get("mw", 0)) == int(sel_mw):
+            hk = _norm_club(r.get("home_team", ""))
+            ak = _norm_club(r.get("away_team", ""))
+            logged_map[(hk, ak)] = f"{r.get('home_goals', 0)} - {r.get('away_goals', 0)}"
+
+    games = MOBILE_SCHEDULE.get(sel_mw, [])
+    for g in sorted(games, key=lambda x: x["date"]):
+        hk, ak = _norm_club(g["home"]), _norm_club(g["away"])
+        final_score = logged_map.get((hk, ak))
+        if not final_score:
+            for (rh, ra), sc_str in logged_map.items():
+                if (hk in rh or rh in hk) and (ak in ra or ra in ak):
+                    final_score = sc_str
+                    break
+
+        badge_txt = f"FINAL {final_score}" if final_score else g["date"]
+        badge_col = "#00FF85" if final_score else "#94A3B8"
+
         sched_html = (
-            f'<div style="background:#111620;border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:10px 12px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">'
-            f'<span style="font-size:13px;font-weight:800;color:#FFFFFF;">{g["home"]} vs {g["away"]}</span>'
-            f'<span style="font-size:11px;color:#94A3B8;font-weight:700;">{g["date"]}</span>'
+            f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.09);border-radius:10px;padding:9px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;">'
+            f'<span style="flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{g["home"]}</span>'
+            f'<span style="background:rgba(0,255,133,0.12);color:{badge_col};padding:2px 7px;border-radius:6px;font-size:10px;margin:0 5px;">{badge_txt}</span>'
+            f'<span style="flex:1;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{g["away"]}</span>'
             f'</div>'
         )
         st.markdown(sched_html, unsafe_allow_html=True)
+
 
 elif tab == "🧩 SBCs":
     sbcs = [
