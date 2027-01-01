@@ -1292,7 +1292,7 @@ if "game_started" not in st.session_state:
                     chosen_gk_idx = i
                     break
             if chosen_gk_idx is None:
-                for i, p in enumerate(locked_stars):
+                for i, p in enumerate(locked_stars):   
                     if p["pos"] == "GK":
                         chosen_gk_idx = i
                         break
@@ -1333,12 +1333,6 @@ if "game_started" not in st.session_state:
 clean_club = st.session_state.club_name.split(" (")[0]
 my_logo = "https://" + "media.api-sports.io/football/teams/" + str(st.session_state.club_id) + ".png"
 
-live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
-if int(st.session_state.get("matchweek", 1)) != live_mw:
-    st.session_state.matchweek = live_mw
-    st.session_state.submitted_squad_mw = None
-    save_user_profile()
-
 if not st.session_state.get("mw_synced_once"):
     live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
     if int(st.session_state.get("matchweek", 1)) != live_mw:
@@ -1346,6 +1340,13 @@ if not st.session_state.get("mw_synced_once"):
         st.session_state.submitted_squad_mw = None
         save_user_profile()
     st.session_state["mw_synced_once"] = True
+
+live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
+if int(st.session_state.get("matchweek", 1)) != live_mw:
+    st.session_state.matchweek = live_mw
+    st.session_state.submitted_squad_mw = None
+    save_user_profile()
+
 
 
 hud_html = (
@@ -2494,12 +2495,15 @@ if active_nav:
 # MENU 1: CLUBHOUSE WITH OFFICIAL TEAM LOGOS
 if current_tab == "🏠 MAIN":
     if st.button("🚪 Log Out", use_container_width=True):
-        for k in list(st.session_state.keys()):
-            del st.session_state[k]
+        old_u = st.session_state.get("username", "")
+    for k in list(st.session_state.keys()):
+        del st.session_state[k]
     st.session_state["just_logged_out"] = True
+    st.session_state["logged_out_user"] = old_u
     st.session_state["game_started"] = False
     st.query_params.clear()
     st.rerun()
+
 
 
     
