@@ -578,19 +578,6 @@ tab = st.selectbox(
     label_visibility="collapsed",
 )
 
-for item in nav_items:
-        is_cur = (st.session_state.mob_tab == item)
-        if st.button(
-            f"{'▸ ' if is_cur else ''}{item}",
-            key=f"mob_nav_{item}",
-            type="primary" if is_cur else "secondary",
-            use_container_width=True,
-        ):
-            st.session_state.mob_tab = item
-            st.rerun()
-
-tab = st.session_state.mob_tab
-
 if tab == "🏠 Home":
     today_str = _dt.date.today().isoformat()
     claimed_today = (st.session_state.get("last_daily_claim") == today_str)
