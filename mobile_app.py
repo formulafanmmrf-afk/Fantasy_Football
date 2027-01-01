@@ -96,6 +96,24 @@ div[data-testid="stButton"] > button {
 </style>
 """, unsafe_allow_html=True)
 
+components.html(
+    """
+    <script>
+    const doc = window.parent.document;
+    function blockSelectKeyboard() {
+        doc.querySelectorAll('div[data-baseweb="select"] input').forEach(inp => {
+            inp.setAttribute('inputmode', 'none');
+            inp.readOnly = true;
+        });
+    }
+    blockSelectKeyboard();
+    new MutationObserver(blockSelectKeyboard).observe(doc.body, { childList: true, subtree: true });
+    </script>
+    """,
+    height=0,
+)
+
+
 # --- LOGIN & LIVE MATCHWEEK SYNC ---
 url_user = st.query_params.get("user", "").strip()
 if url_user and "username" not in st.session_state:
@@ -524,11 +542,18 @@ inbox_rows = get_user_inbox(st.session_state.username)
 unread_cnt = sum(1 for m in inbox_rows if not m.get("is_read", False))
 inbox_lbl = f"📬 Inbox ({unread_cnt})" if unread_cnt else "📬 Inbox"
 
-tab = st.selectbox(
+nav_items = [
+    "🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market",
+    "🧩 SBCs", "⚔️ H2H", "🏆 LEADERBOARD", "👤 PROFILES", "📅 Schedule", inbox_lbl
+]
+tab = st.pills(
     "Screen",
-    ["🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market", "🧩 SBCs", "⚔️ H2H", "🏆 Leaderboard", "👤 Profiles", "📅 Schedule", inbox_lbl],
+    options=nav_items,
+    default="🏠 Home",
+    selection_mode="single",
     label_visibility="collapsed",
-)
+) or "🏠 Home"
+
 
 if tab == "🏠 Home":
     today_str = _dt.date.today().isoformat()
