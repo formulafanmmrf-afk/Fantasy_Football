@@ -1001,7 +1001,7 @@ elif tab == "🛒 Store":
 
     packs = [
         {"key": "free", "name": "CLUBHOUSE STARTER", "cost": 0, "count": 1, "pool": ["Common"]},
-        {"key": "standard", "name": "STARTER PACK", "cost": 200, "count": 5, "pool": ["Common", "Uncommon", "Rare"]},
+        {"key": "standard", "name": "STARTER PACK", "cost": 200, "count": 5, "pool": ["Common", "Uncommon",]},
         {"key": "totw", "name": "TOTW PACK", "cost": 275, "count": 2, "pool": ["TOTW"]},
         {"key": "elite", "name": "ELITE PROMO PACK", "cost": 475, "count": 1, "pool": ["Epic", "UCL"]},
         {"key": "skin_pack", "name": "🎨 FOIL & SKIN PACK", "cost": 250, "count": 1, "pool": ["Cosmetic Skin"]},
