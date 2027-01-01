@@ -1322,15 +1322,13 @@ if "game_started" not in st.session_state:
             valid_rivals = [r for r in RIVAL_TEAMS if r[1] != tid]
             st.session_state.next_opponent = random.choice(valid_rivals)
             st.session_state.chips = {"Iron Curtain": True, "Double XP": True, "All-Out Attack": True}
-            save_user_profile()
-            st.rerun()
+                    # ... end of if st.button("🚀 Enter Clubhouse"): ...
+        save_user_profile()
+        st.rerun()
+
         st.stop()
 
-live_mw = get_current_active_mw()
-if int(st.session_state.get("matchweek", 1)) != live_mw:
-    st.session_state.matchweek = live_mw
-    st.session_state.submitted_squad_mw = None
-    save_user_profile()
+
 
 clean_club = st.session_state.club_name.split(" (")[0]
 my_logo = "https://" + "media.api-sports.io/football/teams/" + str(st.session_state.club_id) + ".png"
