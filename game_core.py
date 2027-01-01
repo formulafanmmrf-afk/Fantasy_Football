@@ -35,16 +35,12 @@ PRICE_LIMITS = {
     "UNIQUE": (1500, 50000),
 }
 
-BASE_TARGETS = {
-    "Common": 45,
-    "Uncommon": 44,
-    "Rare": 42,
-    "Epic": 40,
-    "TOTW": 39,
-    "UCL": 38,
-    "TOTS": 36,
-    "UNIQUE": 35,
-}
+def icon(name: str, color: str = None) -> str:
+    svg = ICONS.get(name, "")
+    if color and svg:
+        svg = svg.replace('stroke="#F59E0B"', f'stroke="{color}"').replace('stroke="#38BDF8"', f'stroke="{color}"')
+    return svg
+
 
 try:
     API_KEY = st.secrets.get("API_KEY", "") or st.secrets.get("APISPORTS_KEY", "")
@@ -189,6 +185,8 @@ def mint_special_card(target_rarity, api_key=None):
     chosen_p["fails"] = 0
     chosen_p["survival_streak"] = 0
     chosen_p["uid"] = f"{chosen_p['uid']}_{target_rarity}_{random.randint(1000, 9999)}"
+    chosen_p["acquired_at"] = _dt.date.today().strftime("%b %d, %Y")
+
 
     if target_rarity == "UNIQUE":
         mint_key = "unique_" + chosen_p["name"].lower().replace(" ", "_")
