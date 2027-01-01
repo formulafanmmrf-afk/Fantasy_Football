@@ -658,9 +658,7 @@ if tab == "🏠 Home":
         save_user_profile()
         st.rerun()
 
-        # --- DAILY & SEASON MISSIONS ---
-    st.markdown("<div style='font-size:11px;font-weight:800;color:#94A3B8;letter-spacing:1px;margin:14px 0 6px 0;'>🎯 DAILY &amp; SEASON MISSIONS</div>", unsafe_allow_html=True)
-
+    # --- MINIMALIST COLLAPSIBLE MISSIONS & QUESTS ---
     if st.session_state.get("daily_missions_date") != today_str:
         st.session_state["daily_missions_date"] = today_str
         st.session_state["claimed_daily_missions"] = []
@@ -668,49 +666,50 @@ if tab == "🏠 Home":
     claimed_daily = set(st.session_state.get("claimed_daily_missions", []))
     claimed_quests = set(st.session_state.get("claimed_quests", []))
 
-    daily_missions = [
-        {"id": "dm_login", "title": "Daily Check-In", "desc": "Log in today", "reward": 15, "done": True},
-        {"id": "dm_pack", "title": "Daily Scout", "desc": "Open 1 pack in Store today", "reward": 25, "done": (st.session_state.get("last_pack_opened_date") == today_str)},
-        {"id": "dm_mw", "title": "Matchday Ready", "desc": "Score a Matchweek today", "reward": 35, "done": (st.session_state.get("last_mw_played_date") == today_str)},
+    all_tasks = [
+        {"id": "dm_login", "group": "daily", "title": "Daily Check-In", "sub": "Log in today", "reward": 15, "done": True},
+        {"id": "dm_pack", "group": "daily", "title": "Daily Scout", "sub": "Open 1 pack today", "reward": 25, "done": (st.session_state.get("last_pack_opened_date") == today_str)},
+        {"id": "dm_mw", "group": "daily", "title": "Matchday Ready", "sub": "Score a Matchweek today", "reward": 35, "done": (st.session_state.get("last_mw_played_date") == today_str)},
+        {"id": "sq_cards_15", "group": "quest", "title": "Squad Builder", "sub": "Own 15+ player cards", "reward": 100, "done": len(st.session_state.get("owned_cards", [])) >= 15},
+        {"id": "sq_pts_500", "group": "quest", "title": "500 Club", "sub": "Reach 500 Season Points", "reward": 200, "done": float(st.session_state.get("total_pts", 0)) >= 500},
     ]
 
-    for m in daily_missions:
-        is_clm = m["id"] in claimed_daily
-        st.markdown(
-            f'<div style="background:#0F1218;border:1px solid {"#00FF85" if (m["done"] and not is_clm) else "rgba(255,255,255,0.1)"};'
-            f'border-radius:10px;padding:8px 12px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">'
-            f'<div><b style="font-size:12px;color:#FFF;">{m["title"]}</b><br><span style="font-size:10px;color:#94A3B8;">{m["desc"]}</span></div>'
-            f'<div style="font-size:12px;font-weight:900;color:#FACC15;">+{m["reward"]} 🪙</div></div>',
-            unsafe_allow_html=True,
-        )
-        if not is_clm and m["done"]:
-            if st.button(f"Claim +{m['reward']} Coins", key=f"mob_dm_{m['id']}", type="primary", use_container_width=True):
-                st.session_state.coins = int(st.session_state.get("coins", 0)) + m["reward"]
-                st.session_state.scouting_points = st.session_state.coins
-                st.session_state["claimed_daily_missions"] = list(claimed_daily | {m["id"]})
-                save_user_profile()
-                st.rerun()
+    ready_cnt = sum(
+        1 for t in all_tasks
+        if t["done"] and t["id"] not in (claimed_daily if t["group"] == "daily" else claimed_quests)
+    )
+    total_done_cnt = sum(
+        1 for t in all_tasks
+        if t["id"] in (claimed_daily if t["group"] == "daily" else claimed_quests)
+    )
+    exp_label = f"🎯 Missions ({ready_cnt} Ready to Claim)" if ready_cnt > 0 else f"🎯 Missions ({total_done_cnt}/{len(all_tasks)} Done)"
 
-    season_quests = [
-        {"id": "sq_cards_15", "title": "Squad Builder", "desc": "Own 15+ player cards", "reward": 100, "done": len(st.session_state.get("owned_cards", [])) >= 15},
-        {"id": "sq_pts_500", "title": "500 Club", "desc": "Reach 500 Season Points", "reward": 200, "done": float(st.session_state.get("total_pts", 0)) >= 500},
-    ]
-    for q in season_quests:
-        is_clm = q["id"] in claimed_quests
-        st.markdown(
-            f'<div style="background:#0F1218;border:1px solid {"#38BDF8" if (q["done"] and not is_clm) else "rgba(255,255,255,0.1)"};'
-            f'border-radius:10px;padding:8px 12px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">'
-            f'<div><b style="font-size:12px;color:#FFF;">🏆 {q["title"]}</b><br><span style="font-size:10px;color:#94A3B8;">{q["desc"]}</span></div>'
-            f'<div style="font-size:12px;font-weight:900;color:#38BDF8;">+{q["reward"]} 🪙</div></div>',
-            unsafe_allow_html=True,
-        )
-        if not is_clm and q["done"]:
-            if st.button(f"Claim Quest +{q['reward']} Coins", key=f"mob_sq_{q['id']}", type="primary", use_container_width=True):
-                st.session_state.coins = int(st.session_state.get("coins", 0)) + q["reward"]
-                st.session_state.scouting_points = st.session_state.coins
-                st.session_state["claimed_quests"] = list(claimed_quests | {q["id"]})
-                save_user_profile()
-                st.rerun()
+    with st.expander(exp_label, expanded=(ready_cnt > 0)):
+        for t in all_tasks:
+            is_clm = t["id"] in (claimed_daily if t["group"] == "daily" else claimed_quests)
+            dot = "✅" if is_clm else ("🟢" if t["done"] else "⚪")
+            row_col = "#64748B" if is_clm else ("#00FF85" if t["done"] else "#CBD5E1")
+
+            st.markdown(
+                f'<div style="display:flex;justify-content:space-between;align-items:center;'
+                f'padding:6px 2px;border-bottom:1px solid rgba(255,255,255,0.07);">'
+                f'<div style="font-size:12px;color:{row_col};font-weight:700;">{dot} {t["title"]} '
+                f'<span style="font-size:10px;color:#64748B;font-weight:600;">&bull; {t["sub"]}</span></div>'
+                f'<div style="font-size:11px;font-weight:900;color:{"#64748B" if is_clm else "#FACC15"};">+{t["reward"]} 🪙</div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+            if t["done"] and not is_clm:
+                if st.button(f"Claim +{t['reward']} 🪙", key=f"mob_task_{t['id']}", type="primary", use_container_width=True):
+                    st.session_state.coins = int(st.session_state.get("coins", 0)) + t["reward"]
+                    st.session_state.scouting_points = st.session_state.coins
+                    if t["group"] == "daily":
+                        st.session_state["claimed_daily_missions"] = list(claimed_daily | {t["id"]})
+                    else:
+                        st.session_state["claimed_quests"] = list(claimed_quests | {t["id"]})
+                    save_user_profile()
+                    st.rerun()
+
 
 
     # 4. CLUB CAPTAIN / STAR SPOTLIGHT
@@ -1229,9 +1228,6 @@ elif tab == "📅 Schedule":
 
 
 elif tab == "🧩 SBCs":
-    st.subheader("🧩 SQUAD BUILDING CHALLENGES")
-    st.caption("Pick specific bench cards for each slot to craft Rare, Epic, TOTW, and UCL stars.")
-
     SBC_LIST = [
         {
             "id": "sbc_starter",
@@ -1285,33 +1281,76 @@ elif tab == "🧩 SBCs":
             "reward_coins": 100,
             "repeatable": False,
         },
+        {
+            "id": "sbc_tots",
+            "title": "Team of the Season Elite",
+            "desc": "Submit 2 TOTW/UCL stars + 1 Epic player for a TOTS Edition superstar.",
+            "slots": [
+                {"label": "In-Form Star 1 (TOTW/UCL)", "var": "TOTW_UCL", "pos": "ANY"},
+                {"label": "In-Form Star 2 (TOTW/UCL)", "var": "TOTW_UCL", "pos": "ANY"},
+                {"label": "Club Star (Epic)", "var": "Epic", "pos": "ANY"},
+            ],
+            "reward_var": "TOTS",
+            "reward_coins": 150,
+            "repeatable": False,
+        },
     ]
 
     claimed_sbcs = set(st.session_state.get("claimed_sbcs", []))
     lineup_uids = {str(u) for u in st.session_state.get("pitch_lineup", [])}
     bench_cards = [c for c in st.session_state.get("owned_cards", []) if str(c.get("uid")) not in lineup_uids]
 
-    sbc_titles = [
-        f"{'✅ ' if (s['id'] in claimed_sbcs and not s['repeatable']) else ''}{s['title']} → {s['reward_var']}"
-        for s in SBC_LIST
-    ]
-    sel_idx = st.selectbox("Select Challenge", range(len(SBC_LIST)), format_func=lambda i: sbc_titles[i], key="mob_sbc_sel")
-    active_sbc = SBC_LIST[sel_idx]
-    is_done = (active_sbc["id"] in claimed_sbcs) and (not active_sbc["repeatable"])
+    selected_sbc_id = st.session_state.get("mob_selected_sbc_id")
+    active_sbc = next((s for s in SBC_LIST if s["id"] == selected_sbc_id), None)
 
-    st.markdown(
-        f'<div style="background:#0F1218;border:1px solid rgba(0,255,133,0.35);border-left:4px solid #00FF85;'
-        f'border-radius:10px;padding:12px;margin:8px 0 12px 0;">'
-        f'<div style="font-size:15px;font-weight:900;color:#FFFFFF;">{active_sbc["title"]}</div>'
-        f'<div style="font-size:11px;color:#94A3B8;margin:4px 0 6px 0;">{active_sbc["desc"]}</div>'
-        f'<div style="font-size:12px;font-weight:800;color:#FACC15;">Reward: 1x {active_sbc["reward_var"]} Card + 🪙 {active_sbc["reward_coins"]} Coins</div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    # --- SCREEN 1: SBC HUB LIST (CHOOSE WHICH CHALLENGE TO DO) ---
+    if active_sbc is None:
+        st.subheader("🧩 SQUAD BUILDING CHALLENGES")
+        st.caption("Tap any challenge below to build and submit your squad.")
 
-    if is_done:
-        st.success("✅ You have already completed this SBC!")
+        for s in SBC_LIST:
+            is_done = (s["id"] in claimed_sbcs) and (not s["repeatable"])
+            tag_txt = "REPEATABLE" if s["repeatable"] else ("COMPLETED ✅" if is_done else "1x CHALLENGE")
+            tag_col = "#38BDF8" if s["repeatable"] else ("#00FF85" if is_done else "#FACC15")
+
+            card_html = (
+                f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.12);border-left:4px solid {tag_col};'
+                f'border-radius:12px;padding:12px;margin-bottom:6px;">'
+                f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+                f'<span style="font-size:15px;font-weight:900;color:#FFFFFF;">{s["title"]}</span>'
+                f'<span style="font-size:9px;font-weight:900;color:{tag_col};border:1px solid {tag_col};padding:2px 7px;border-radius:999px;">{tag_txt}</span>'
+                f'</div>'
+                f'<div style="font-size:11px;color:#94A3B8;margin:5px 0 8px 0;">{s["desc"]}</div>'
+                f'<div style="font-size:12px;font-weight:800;color:#00FF85;">Reward: 1x {s["reward_var"]} Card + 🪙 {s["reward_coins"]} Coins</div>'
+                f'</div>'
+            )
+            st.markdown(card_html, unsafe_allow_html=True)
+
+            if st.button(
+                "✅ Completed" if is_done else f"⚡ Build Challenge ({len(s['slots'])} Slots)",
+                key=f"mob_open_sbc_{s['id']}",
+                disabled=is_done,
+                type="primary" if not is_done else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["mob_selected_sbc_id"] = s["id"]
+                st.rerun()
+
+    # --- SCREEN 2: ACTIVE SBC SQUAD BUILDER ---
     else:
+        if st.button("← Back to All SBCs", key="mob_sbc_back", use_container_width=True):
+            st.session_state["mob_selected_sbc_id"] = None
+            st.rerun()
+
+        st.markdown(
+            f'<div style="background:#131823;border:1px solid #00FF85;border-radius:12px;padding:12px;margin:8px 0 12px 0;">'
+            f'<div style="font-size:16px;font-weight:900;color:#FFFFFF;">{active_sbc["title"]}</div>'
+            f'<div style="font-size:11px;color:#94A3B8;margin:4px 0 6px 0;">{active_sbc["desc"]}</div>'
+            f'<div style="font-size:12px;font-weight:800;color:#FACC15;">Reward: 1x {active_sbc["reward_var"]} Card + 🪙 {active_sbc["reward_coins"]} Coins</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
         picked_uids = []
         all_slots_filled = True
 
@@ -1325,7 +1364,11 @@ elif tab == "🧩 SBCs":
                 uid_str = str(c.get("uid"))
                 if uid_str in already_chosen:
                     continue
-                if c.get("variant") != req_var:
+                c_var = c.get("variant", "Common")
+                if req_var == "TOTW_UCL":
+                    if c_var not in ("TOTW", "UCL"):
+                        continue
+                elif c_var != req_var:
                     continue
                 if req_pos == "GK_DEF" and c.get("pos") not in ("GK", "DEF"):
                     continue
@@ -1334,26 +1377,28 @@ elif tab == "🧩 SBCs":
                 elig.append(c)
 
             if not elig:
-                st.warning(f"⚠️ Missing eligible card for **{slot['label']}**")
+                st.warning(f"⚠️ No eligible bench card for **{slot['label']}**")
                 all_slots_filled = False
             else:
                 uid_lookup = {str(c["uid"]): c for c in elig}
                 chosen_uid = st.selectbox(
                     slot["label"],
                     options=list(uid_lookup.keys()),
-                    format_func=lambda u, lk=uid_lookup: f"{lk[u]['name']} ({lk[u]['pos']} • Lv.{lk[u].get('level', 1)})",
+                    format_func=lambda u, lk=uid_lookup: f"{lk[u]['name']} ({lk[u]['variant']} • {lk[u]['pos']} • Lv.{lk[u].get('level', 1)})",
                     key=f"mob_sbc_slot_{active_sbc['id']}_{slot_i}",
                 )
                 picked_uids.append(chosen_uid)
 
         if picked_uids:
-            st.markdown("<div style='font-size:10px;font-weight:800;color:#94A3B8;margin:8px 0 4px 0;'>SELECTED SQUAD TO SUBMIT</div>", unsafe_allow_html=True)
+            st.markdown("<div style='font-size:10px;font-weight:800;color:#94A3B8;margin:10px 0 6px 0;'>SQUAD TO SUBMIT</div>", unsafe_allow_html=True)
             uid_all = {str(c["uid"]): c for c in bench_cards}
-            cols = st.columns(len(picked_uids), gap="small")
-            for idx_u, u in enumerate(picked_uids):
-                if u in uid_all:
-                    with cols[idx_u]:
-                        render_mobile_card(uid_all[u])
+            for row_i in range(0, len(picked_uids), 2):
+                pair = picked_uids[row_i : row_i + 2]
+                cols = st.columns(2, gap="small")
+                for ci, u in enumerate(pair):
+                    if u in uid_all:
+                        with cols[ci]:
+                            render_mobile_card(uid_all[u])
 
         can_submit = all_slots_filled and (len(picked_uids) == len(active_sbc["slots"]))
         if st.button(
@@ -1372,6 +1417,7 @@ elif tab == "🧩 SBCs":
             st.session_state.coins = int(st.session_state.get("coins", 0)) + active_sbc["reward_coins"]
             st.session_state.scouting_points = st.session_state.coins
             st.session_state["claimed_sbcs"] = list(claimed_sbcs | {active_sbc["id"]})
+            st.session_state["mob_selected_sbc_id"] = None
             save_user_profile()
 
             st.session_state.mob_last_pack = [reward_card]
@@ -1381,6 +1427,7 @@ elif tab == "🧩 SBCs":
 
     if st.session_state.pop("mob_show_pack_modal", False) and st.session_state.get("mob_last_pack"):
         open_mobile_pack_modal(st.session_state.get("mob_pack_title", "SBC REWARD"), st.session_state["mob_last_pack"])
+
 
 
 elif tab == "⚔️ H2H":
