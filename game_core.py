@@ -35,12 +35,16 @@ PRICE_LIMITS = {
     "UNIQUE": (1500, 50000),
 }
 
-def icon(name: str, color: str = None) -> str:
-    svg = ICONS.get(name, "")
-    if color and svg:
-        svg = svg.replace('stroke="#F59E0B"', f'stroke="{color}"').replace('stroke="#38BDF8"', f'stroke="{color}"')
-    return svg
-
+BASE_TARGETS = {
+    "Common": 45,
+    "Uncommon": 44,
+    "Rare": 42,
+    "Epic": 40,
+    "TOTW": 39,
+    "UCL": 38,
+    "TOTS": 36,
+    "UNIQUE": 35,
+}
 
 try:
     API_KEY = st.secrets.get("API_KEY", "") or st.secrets.get("APISPORTS_KEY", "")
