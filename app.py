@@ -408,22 +408,20 @@ def render_collectible_card(card, locked=False, showcase=False, clickable_uid=No
         if st.button(" ", key=btn_key):
             owned_list = st.session_state.get("owned_cards", [])
             owned_match = next(
-                (
-                    c for c in owned_list
-                    if str(c.get("uid")) == str(clickable_uid)
-                    or (
-                        c.get("name", "").strip().lower() == card.get("name", "").strip().lower()
-                        and c.get("variant", "Common") == v_key
-                    )
-                ),
-                None,
+        (
+            c for c in owned_list
+            if str(c.get("uid")) == str(clickable_uid)
+            or (
+                c.get("name", "").strip().lower() == card.get("name", "").strip().lower()
+                and c.get("variant", "Common") == v_key
             )
-            if owned_match:
-                show_card_details_modal(owned_match, is_owned=True)
-            else:
-                show_card_details_modal(dict(card), is_owned=False)
+        ),
+        None,
+    )
+    if owned_match:
+        show_card_details_modal(owned_match, is_owned=True)
     else:
-        st.markdown(html, unsafe_allow_html=True)
+        show_card_details_modal(dict(card), is_owned=False)
 
 
     
@@ -1273,6 +1271,11 @@ if "game_started" not in st.session_state:
             if not all_players:
                 st.error("⚠️ Could not load squad. Check your API_KEY!")
                 st.stop()
+            # ... (your new manager starter squad setup) ...
+            save_user_profile()
+            st.rerun()
+
+            st.stop()
 
 
             starter_cards = [p for p in all_players if p["variant"] == "Common" and p["pos"] != "GK"]
@@ -2497,10 +2500,9 @@ if current_tab == "🏠 MAIN":
             del st.session_state[k]
     st.session_state["just_logged_out"] = True
     st.session_state["game_started"] = False
-    if "user" in st.query_params:
-        del st.query_params["user"]
     st.query_params.clear()
     st.rerun()
+
 
     
     home_feed = get_club_fixture(clean_club)
