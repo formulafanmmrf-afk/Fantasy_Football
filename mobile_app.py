@@ -252,6 +252,9 @@ def open_mobile_inspector(card):
 
     st.markdown(f"### {card.get('name')} ({var})")
     st.caption(f"{card.get('pos', 'MID')} • {str(card.get('club', '')).split(' (')[0]} • Lv.{lvl}/15 ({xp}/100 XP) • Target {target}")
+    acq_date = card.get("acquired_at") or "Club Founding"
+    st.caption(f"📅 Acquired: {acq_date}")
+
 
     # 1. Equip Card Skin (1 Copy per Player)
     owned_all = st.session_state.get("owned_cards", [])

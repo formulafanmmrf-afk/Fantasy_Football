@@ -1314,6 +1314,8 @@ if "game_started" not in st.session_state:
             st.session_state.username = mgr_name
             st.session_state.club_name = chosen_club_name
             st.session_state.club_id = tid
+            for _sc in starter_cards:
+                _sc["acquired_at"] = datetime.date.today().strftime("%b %d, %Y")
             st.session_state.owned_cards = starter_cards
             st.session_state.locked_stars = locked_stars
             st.session_state.scouting_points = 150
@@ -1657,6 +1659,7 @@ def generate_pack_cards(pack_key: str) -> list:
                     {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "E. Haaland", "pos": "FWD", "club": "Manchester City", "team_id": 50, "photo": "", "num": 9},
                     {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "O. Watkins", "pos": "FWD", "club": "Aston Villa", "team_id": 66, "photo": "", "num": 11},
                     {"uid": f"ucl_fb_{random.randint(1000,9999)}", "name": "B. Fernandes", "pos": "MID", "club": "Manchester United", "team_id": 33, "photo": "", "num": 8},
+                    {"acquired_at": datetime.date.today().strftime("%b %d, %Y")},
                 ]
             else:
                 elig = fallback_pool or [
@@ -2262,7 +2265,9 @@ def show_card_details_modal(card, is_owned=True):
             st.success(f"💎 **Serialized Edition:** `#{card['serial']}`")
 
         st.write(f"**⚡ Special Trait:** {style.get('perk', 'Standard Base Card')}")
-        st.write(f"**🔥 Survival Streak:** `{card.get('survival_streak', 0)}` matchweek(s)")
+        acq_date = card.get("acquired_at") or "Club Founding (Starter Squad)"
+        st.write(f"**📅 Acquired:** `{acq_date}`")
+
         st.progress(min(1.0, card.get("xp", 0) / 100), text=f"Level XP Progress: {card.get('xp', 0)} / 100 XP")
 
                 # --- LAST 5 GAMES FORM STRIP + SEASON AVERAGE ---
