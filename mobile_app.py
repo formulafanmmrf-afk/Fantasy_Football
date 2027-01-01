@@ -112,19 +112,36 @@ div[class*="st-key-mob_open_sbc_"] div[data-testid="stButton"] > button {
 components.html(
     """
     <script>
-    const doc = window.parent.document;
-    function blockSelectKeyboard() {
-        doc.querySelectorAll('div[data-baseweb="select"] input').forEach(inp => {
-            inp.setAttribute('inputmode', 'none');
-            inp.readOnly = true;
-        });
-    }
-    blockSelectKeyboard();
-    new MutationObserver(blockSelectKeyboard).observe(doc.body, { childList: true, subtree: true });
+    (function() {
+        const doc = window.parent.document;
+        function patchInputs() {
+            doc.querySelectorAll('div[data-baseweb="select"] input').forEach(inp => {
+                inp.setAttribute('inputmode', 'none');
+                inp.setAttribute('readonly', 'readonly');
+                inp.readOnly = true;
+            });
+        }
+        patchInputs();
+        new MutationObserver(patchInputs).observe(doc.body, { childList: true, subtree: true });
+
+        if (!window.parent.__noKbInstalled) {
+            window.parent.__noKbInstalled = true;
+            doc.addEventListener('focusin', function(e) {
+                const t = e.target;
+                if (t && t.tagName === 'INPUT' && t.closest('div[data-baseweb="select"]')) {
+                    t.setAttribute('inputmode', 'none');
+                    t.setAttribute('readonly', 'readonly');
+                    t.readOnly = true;
+                    t.blur();
+                }
+            }, true);
+        }
+    })();
     </script>
     """,
     height=0,
 )
+
 
 
 # --- LOGIN & LIVE MATCHWEEK SYNC ---
