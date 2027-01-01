@@ -92,6 +92,17 @@ div[data-testid="stButton"] > button {
     min-height: 44px !important;
     border-radius: 10px !important;
     font-weight: 800 !important;
+
+div[class*="st-key-mob_task_"] button,
+div[class*="st-key-mob_open_sbc_"] button {
+    min-height: 32px !important;
+    height: 32px !important;
+    padding: 2px 12px !important;
+    font-size: 11.5px !important;
+    border-radius: 8px !important;
+    margin-bottom: 6px !important;
+}
+
 }
 </style>
 """, unsafe_allow_html=True)
@@ -667,12 +678,13 @@ if tab == "🏠 Home":
     claimed_quests = set(st.session_state.get("claimed_quests", []))
 
     all_tasks = [
-        {"id": "dm_login", "group": "daily", "title": "Daily Check-In", "sub": "Log in today", "reward": 15, "done": True},
-        {"id": "dm_pack", "group": "daily", "title": "Daily Scout", "sub": "Open 1 pack today", "reward": 25, "done": (st.session_state.get("last_pack_opened_date") == today_str)},
-        {"id": "dm_mw", "group": "daily", "title": "Matchday Ready", "sub": "Score a Matchweek today", "reward": 35, "done": (st.session_state.get("last_mw_played_date") == today_str)},
-        {"id": "sq_cards_15", "group": "quest", "title": "Squad Builder", "sub": "Own 15+ player cards", "reward": 100, "done": len(st.session_state.get("owned_cards", [])) >= 15},
-        {"id": "sq_pts_500", "group": "quest", "title": "500 Club", "sub": "Reach 500 Season Points", "reward": 200, "done": float(st.session_state.get("total_pts", 0)) >= 500},
+        {"id": "dm_login", "group": "daily", "title": "Daily Check-In", "sub": "Log in today", "reward": 5, "done": True},
+        {"id": "dm_pack", "group": "daily", "title": "Daily Scout", "sub": "Open 1 pack today", "reward": 10, "done": (st.session_state.get("last_pack_opened_date") == today_str)},
+        {"id": "dm_mw", "group": "daily", "title": "Matchday Ready", "sub": "Score a Matchweek today", "reward": 15, "done": (st.session_state.get("last_mw_played_date") == today_str)},
+        {"id": "sq_cards_15", "group": "quest", "title": "Squad Builder", "sub": "Own 15+ player cards", "reward": 30, "done": len(st.session_state.get("owned_cards", [])) >= 15},
+        {"id": "sq_pts_500", "group": "quest", "title": "500 Club", "sub": "Reach 500 Season Points", "reward": 50, "done": float(st.session_state.get("total_pts", 0)) >= 500},
     ]
+
 
     ready_cnt = sum(
         1 for t in all_tasks
@@ -1239,7 +1251,7 @@ elif tab == "🧩 SBCs":
                 {"label": "Slot 3 (Common)", "var": "Common", "pos": "ANY"},
             ],
             "reward_var": "Rare",
-            "reward_coins": 25,
+            "reward_coins": 0,
             "repeatable": True,
         },
         {
@@ -1252,7 +1264,7 @@ elif tab == "🧩 SBCs":
                 {"label": "Slot 3 (Uncommon)", "var": "Uncommon", "pos": "ANY"},
             ],
             "reward_var": "Epic",
-            "reward_coins": 40,
+            "reward_coins": 0,
             "repeatable": True,
         },
         {
@@ -1265,7 +1277,7 @@ elif tab == "🧩 SBCs":
                 {"label": "Forward (Rare)", "var": "Rare", "pos": "FWD"},
             ],
             "reward_var": "TOTW",
-            "reward_coins": 60,
+            "reward_coins": 0,
             "repeatable": False,
         },
         {
@@ -1278,7 +1290,7 @@ elif tab == "🧩 SBCs":
                 {"label": "Support (Rare)", "var": "Rare", "pos": "ANY"},
             ],
             "reward_var": "UCL",
-            "reward_coins": 100,
+            "reward_coins": 0,
             "repeatable": False,
         },
         {
@@ -1291,7 +1303,7 @@ elif tab == "🧩 SBCs":
                 {"label": "Club Star (Epic)", "var": "Epic", "pos": "ANY"},
             ],
             "reward_var": "TOTS",
-            "reward_coins": 150,
+            "reward_coins": 0,
             "repeatable": False,
         },
     ]
