@@ -559,8 +559,8 @@ if tab == "🏠 Home":
     opp_name = (opp[0] if isinstance(opp, (list, tuple)) else str(opp)).split(" (")[0]
     opp_tid = int(opp[1]) if isinstance(opp, (list, tuple)) and len(opp) > 1 else 49
 
-    my_crest = f"https://api-sports.io{my_tid}.png"
-    opp_crest = f"https://api-sports.io{opp_tid}.png"
+    my_crest = "https://" + f"media.api-sports.io/football/teams/{my_tid}.png"
+    opp_crest = "https://" + f"media.api-sports.io/football/teams/{opp_tid}.png"
 
     # 1. NEXT FIXTURE HERO CARD
     fixture_html = (
