@@ -33,6 +33,7 @@ from game_core import (
     get_mw_kickoff_times,
     get_current_active_mw,
     get_mw_completion_status,
+    get_player_last_5_scores,
     push_inbox_alert,
     get_user_inbox,
 )
@@ -43,38 +44,6 @@ st.set_page_config(
     layout="centered",
     initial_sidebar_state="collapsed",
 )
-
-
-import base64
-
-API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"
-
-@st.cache_data(ttl=86400, show_spinner=False)
-def get_club_squad_mobile(team_id):
-    """Fetches full live squad + headshots for any of your 20 clubs."""
-    url = f"https://api-sports.io{int(team_id)}"
-    headers = {"x-apisports-key": API_KEY}
-    pos_map = {"Goalkeeper": "GK", "Defender": "DEF", "Midfielder": "MID", "Attacker": "FWD"}
-
-    try:
-        res = requests.get(url, headers=headers, timeout=10)
-        if res.status_code == 200:
-            resp = res.json().get("response", [])
-            if resp and resp[0].get("players"):
-                squad = []
-                for p in resp[0]["players"]:
-                    p_id = p.get("id")
-                    photo_url = p.get("photo") or (f"https://api-sports.io{p_id}.png" if p_id else "")
-                    squad.append({
-                        "id": p_id,
-                        "name": p.get("name", "Player"),
-                        "pos": pos_map.get(p.get("position", "Midfielder"), "MID"),
-                        "photo": photo_url,
-                    })
-                return squad
-    except Exception:
-        pass
-    return []
 
 st.markdown("""
 <style>
@@ -127,25 +96,16 @@ div[data-testid="stButton"] > button {
 </style>
 """, unsafe_allow_html=True)
 
-# --- LOGIN & LIVE HUD ---
-url_user = st.query_params.get("user", "")
+# --- LOGIN & LIVE MATCHWEEK SYNC ---
+url_user = st.query_params.get("user", "").strip()
 if url_user and "username" not in st.session_state:
     load_user_profile(url_user)
-
-    live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
-if int(st.session_state.get("matchweek", 1)) != live_mw:
-    st.session_state.matchweek = live_mw
-    st.session_state.submitted_squad_mw = None
-    save_user_profile()
-
 
 if "username" not in st.session_state:
     st.markdown('<div class="mob-hud"><div><div class="mob-club">TAKO\'S FANTASY FC</div><div class="mob-sub">MOBILE COMPANION</div></div><div class="mob-coins">SIGN IN</div></div>', unsafe_allow_html=True)
 
-    # Fetch existing managers from players_save to verify DB connection & show quick-pick
-    sb_select.clear()
     saved_rows = sb_select("players_save") or []
-    saved_names = [r["username"] for r in saved_rows if r.get("username")]
+    saved_names = sorted([r["username"] for r in saved_rows if r.get("username")])
 
     if saved_names:
         picked_user = st.selectbox("Select Saved Manager:", saved_names)
@@ -154,7 +114,6 @@ if "username" not in st.session_state:
                 st.query_params["user"] = picked_user
                 st.rerun()
     else:
-        st.error("Connected to Supabase, but 0 managers returned from `players_save`. Check that `SUPABASE_URL` and `SUPABASE_KEY` in `game_core.py` match `app.py` line-for-line.")
         u_in = st.text_input("Manager Username:")
         if st.button("Retry Sign In", use_container_width=True):
             if u_in.strip() and load_user_profile(u_in.strip()):
@@ -162,12 +121,29 @@ if "username" not in st.session_state:
                 st.rerun()
     st.stop()
 
-club_name = st.session_state.get("club_name", "My Club")
-mw_num = st.session_state.get("matchweek", 1)
-total_pts = int(st.session_state.get("total_pts", 0))
-coins = int(st.session_state.get("coins", 0))
+if not st.session_state.get("mob_mw_synced"):
+    live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
+    if int(st.session_state.get("matchweek", 1)) != live_mw:
+        st.session_state.matchweek = live_mw
+        st.session_state.submitted_squad_mw = None
+        save_user_profile()
+    st.session_state["mob_mw_synced"] = True
 
-st.markdown(f'<div class="mob-hud"><div><div class="mob-club">{club_name.upper()}</div><div class="mob-sub">@{st.session_state.username} • MW {mw_num} • {total_pts} PTS</div></div><div class="mob-coins">🪙 {coins:,}</div></div>', unsafe_allow_html=True)
+club_name = str(st.session_state.get("club_name", "My Club")).split(" (")[0]
+mw_num = int(st.session_state.get("matchweek", 19))
+total_pts = round(float(st.session_state.get("total_pts", 0.0)), 1)
+coins = int(st.session_state.get("scouting_points", st.session_state.get("coins", 0)))
+st.session_state.coins = coins
+st.session_state.scouting_points = coins
+
+st.markdown(
+    f'<div class="mob-hud">'
+    f'<div><div class="mob-club">{club_name.upper()}</div>'
+    f'<div class="mob-sub">@{st.session_state.username} &bull; MW {mw_num} &bull; {total_pts:,.1f} PTS</div></div>'
+    f'<div class="mob-coins">🪙 {coins:,}</div>'
+    f'</div>',
+    unsafe_allow_html=True,
+)
 
 RARITY_COLORS = {
     "Common": ("#94A3B8", "#1E293B"), "Uncommon": ("#34D399", "#064E3B"),
@@ -176,36 +152,209 @@ RARITY_COLORS = {
     "TOTS": ("#2DD4BF", "#115E59"), "UNIQUE": ("#F43F5E", "#881337"),
 }
 
+SKIN_OVERRIDES = {
+    "Neon Pitch": ("#00FF85", "#064E3B", "rgba(0,255,133,0.45)"),
+    "Cyber Void": ("#A855F7", "#2E1065", "rgba(168,85,247,0.55)"),
+    "24K Gold Leaf": ("#FBBF24", "#78350F", "rgba(251,191,36,0.60)"),
+    "Inferno Lava": ("#F97316", "#7F1D1D", "rgba(239,68,68,0.65)"),
+}
+
+def normalize_name_str(txt):
+    s = str(txt).strip().lower().replace("ß", "ss").replace("ı", "i").replace("ø", "o")
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
+def match_player_stat(card_name, f_map):
+    c_clean = normalize_name_str(card_name)
+    norm_map = {normalize_name_str(k): val for k, val in f_map.items()}
+    if c_clean in norm_map:
+        return norm_map[c_clean]
+    parts = c_clean.replace(".", "").split()
+    last = parts[-1] if parts else c_clean
+    first_init = parts[0][0] if len(parts) > 1 and parts[0] else ""
+    for k, val in norm_map.items():
+        k_parts = k.replace(".", "").split()
+        k_last = k_parts[-1] if k_parts else k
+        k_init = k_parts[0][0] if len(k_parts) > 1 and k_parts[0] else ""
+        if last == k_last and (not first_init or not k_init or first_init == k_init):
+            return val
+    return None
+
+def get_mob_mw_lock_status(target_mw):
+    now = _dt.datetime.now(_dt.timezone.utc)
+    is_manual = (st.session_state.get("submitted_squad_mw") == target_mw)
+    kickoffs = get_mw_kickoff_times(target_mw)
+    first_ko = min(kickoffs) if kickoffs else None
+    deadline = (first_ko - _dt.timedelta(minutes=60)) if first_ko else None
+    any_soon_or_started = any(now >= (ko - _dt.timedelta(minutes=60)) for ko in kickoffs)
+    deadline_passed = bool((deadline and now >= deadline) or any_soon_or_started)
+    return {
+        "is_locked": deadline_passed or is_manual,
+        "is_deadline_passed": deadline_passed,
+        "is_manually_submitted": is_manual,
+        "first_kickoff": first_ko,
+    }
+
 @st.dialog("Player Card Inspector")
 def open_mobile_inspector(card):
     var = card.get("variant", "Common")
     lvl = int(card.get("level", 1))
     xp = int(card.get("xp", 0))
+    base_tgt = int(card.get("base_target", BASE_TARGETS.get(var, 45)))
+    target = max(25, base_tgt - (lvl - 1))
+
     st.markdown(f"### {card.get('name')} ({var})")
-    st.caption(f"{card.get('pos', 'MID')} • {str(card.get('club','')).split(' (')[0]} • Level {lvl} ({xp}/100 XP)")
-    train_cost = 40 * lvl
-    if st.button(f"Train (+50 XP) • 🪙 {train_cost}", disabled=st.session_state.coins < train_cost, use_container_width=True):
-        st.session_state.coins -= train_cost
-        card["xp"] = xp + 50
-        if card["xp"] >= 100:
-            card["level"] = lvl + 1
-            card["xp"] -= 100
+    st.caption(f"{card.get('pos', 'MID')} • {str(card.get('club', '')).split(' (')[0]} • Lv.{lvl}/15 ({xp}/100 XP) • Target {target}")
+
+    # Last 5 Games + Season Average
+    last_5, season_avg, apps_cnt = get_player_last_5_scores(
+        card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
+    )
+    avg_txt = f"SEASON AVG: {season_avg:.1f} ({apps_cnt} GP)" if apps_cnt > 0 else "SEASON AVG: N/A"
+    st.markdown(
+        f'<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px 0;">'
+        f'<span style="font-size:10px;font-weight:800;color:#94A3B8;">LAST 5 GAMES</span>'
+        f'<span style="font-size:10px;font-weight:900;color:#38BDF8;">{avg_txt}</span>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+    if not last_5:
+        st.caption("No logged match data yet.")
+    else:
+        pills = '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:8px;">'
+        for g in last_5:
+            if g["dnp"]:
+                c_hex, lbl = "#64748B", "DNP"
+            elif g["pts"] >= target:
+                c_hex, lbl = "#00FF85", f"{g['pts']:.1f}"
+            elif g["pts"] >= 35.0:
+                c_hex, lbl = "#FACC15", f"{g['pts']:.1f}"
+            else:
+                c_hex, lbl = "#F87171", f"{g['pts']:.1f}"
+            pills += (
+                f'<div style="background:#111620;border:1px solid {c_hex};border-radius:6px;padding:4px 2px;text-align:center;">'
+                f'<div style="font-size:8px;color:#94A3B8;">MW{g["mw"]}</div>'
+                f'<div style="font-size:12px;font-weight:900;color:{c_hex};">{lbl}</div>'
+                f'</div>'
+            )
+        pills += "</div>"
+        st.markdown(pills, unsafe_allow_html=True)
+
+    # Equip Card Skin (1 Copy per Player)
+    owned_all = st.session_state.get("owned_cards", [])
+    unlocked_skins = list(st.session_state.get("owned_skins", []))
+    equipped_counts = {}
+    for oc in owned_all:
+        s_eq = oc.get("skin", "")
+        if s_eq:
+            equipped_counts[s_eq] = equipped_counts.get(s_eq, 0) + 1
+    for s_eq, cnt in equipped_counts.items():
+        while unlocked_skins.count(s_eq) < cnt:
+            unlocked_skins.append(s_eq)
+    st.session_state["owned_skins"] = unlocked_skins
+
+    curr_skin = card.get("skin", "")
+    avail_skins = ["None"]
+    for s_name in sorted(set(unlocked_skins)):
+        total_copies = unlocked_skins.count(s_name)
+        used_by_others = sum(
+            1 for oc in owned_all
+            if oc.get("skin") == s_name and str(oc.get("uid")) != str(card.get("uid"))
+        )
+        if total_copies > used_by_others:
+            avail_skins.append(s_name)
+    if curr_skin and curr_skin not in avail_skins:
+        avail_skins.append(curr_skin)
+
+    picked_skin = st.selectbox(
+        f"🎨 Card Skin ({len(unlocked_skins)} Owned)",
+        options=avail_skins,
+        index=avail_skins.index(curr_skin) if curr_skin in avail_skins else 0,
+        key=f"mob_skin_{card.get('uid', 'c')}",
+    )
+    new_skin_val = "" if picked_skin == "None" else picked_skin
+    if new_skin_val != curr_skin:
+        card["skin"] = new_skin_val
+        for oc in owned_all:
+            if str(oc.get("uid")) == str(card.get("uid")):
+                oc["skin"] = new_skin_val
+        st.session_state["owned_skins"] = unlocked_skins
         save_user_profile()
         st.rerun()
 
-    sell_val = max(10, PRICE_LIMITS.get(var, (10, 100))[0])
-    in_lineup = card.get("uid") in set(st.session_state.get("pitch_lineup", []))
-    if st.button(f"Quick Sell • +🪙 {sell_val}", disabled=in_lineup, use_container_width=True):
-        st.session_state.owned_cards = [c for c in st.session_state.owned_cards if c.get("uid") != card.get("uid")]
-        st.session_state.coins += sell_val
-        save_user_profile()
-        st.rerun()
+    # --- LAST 5 GAMES FORM + SEASON AVERAGE ---
+    last_5, season_avg, apps_cnt = get_player_last_5_scores(
+        card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
+    )
+    avg_txt = f"SEASON AVG: {season_avg:.1f} PTS ({apps_cnt} GP)" if apps_cnt > 0 else "SEASON AVG: N/A"
+    st.markdown(
+        f'<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px 0;">'
+        f'<span style="font-size:10px;font-weight:800;color:#94A3B8;">LAST 5 GAMES</span>'
+        f'<span style="font-size:10px;font-weight:900;color:#38BDF8;">{avg_txt}</span></div>',
+        unsafe_allow_html=True,
+    )
+    if not last_5:
+        st.caption("No logged match data yet.")
+    else:
+        pills = '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:8px;">'
+        for g in last_5:
+            p_col = "#64748B" if g["dnp"] else ("#00FF85" if g["pts"] >= target else ("#FACC15" if g["pts"] >= 35.0 else "#F87171"))
+            lbl = "DNP" if g["dnp"] else f"{g['pts']:.1f}"
+            pills += (
+                f'<div style="background:#111620;border:1px solid {p_col};border-radius:7px;padding:5px 2px;text-align:center;">'
+                f'<div style="font-size:8px;color:#94A3B8;font-weight:800;">MW{g["mw"]}</div>'
+                f'<div style="font-size:12px;font-weight:900;color:{p_col};">{lbl}</div></div>'
+            )
+        pills += "</div>"
+        st.markdown(pills, unsafe_allow_html=True)
+
+    # --- TRAIN (+15 XP, Lv.15 Cap) ---
+    if lvl < 15:
+        if st.button("⬆️ Train (+15 XP) • 🪙 50", key=f"mob_tr_{card.get('uid','c')}", disabled=st.session_state.coins < 50, type="primary", use_container_width=True):
+            st.session_state.coins -= 50
+            st.session_state.scouting_points = st.session_state.coins
+            card["xp"] = xp + 15
+            if card["xp"] >= 100 and lvl < 15:
+                card["level"] = min(15, lvl + 1)
+                card["xp"] -= 100
+            save_user_profile()
+            st.rerun()
+    else:
+        st.info("⭐ MAX LEVEL REACHED (Lv.15)")
+
+    # --- QUICK SELL ---
+    qs_values = {"Common": 15, "Uncommon": 35, "Rare": 75, "Epic": 150, "TOTW": 200, "UCL": 250, "TOTS": 350, "UNIQUE": 600}
+    sell_val = qs_values.get(var, 15) + (lvl - 1) * 20
+    in_lineup = str(card.get("uid")) in {str(u) for u in st.session_state.get("pitch_lineup", [])}
+    if in_lineup:
+        st.button("🛡️ In Starting 5-a-Side", key=f"mob_qs_lk_{card.get('uid','c')}", disabled=True, use_container_width=True)
+    else:
+        if st.button(f"💰 Quick Sell • +🪙 {sell_val}", key=f"mob_qs_{card.get('uid','c')}", use_container_width=True):
+            st.session_state.owned_cards = [c for c in st.session_state.owned_cards if str(c.get("uid")) != str(card.get("uid"))]
+            st.session_state.coins += sell_val
+            st.session_state.scouting_points = st.session_state.coins
+            save_user_profile()
+            st.rerun()
+
 
 def render_mobile_card(card, badge=None, is_cap=False, inspect_key=None):
     if not isinstance(card, dict) or not card:
         return
     var = card.get("variant", "Common")
     accent, tint = RARITY_COLORS.get(var, ("#94A3B8", "#1E293B"))
+    rim_css = f"linear-gradient(165deg,{tint} 0%,#0B0E14 78%)"
+    glow_css = "none"
+
+    SKIN_OVERRIDES = {
+        "Neon Pitch": ("#00FF85", "rgba(0,255,133,0.45)"),
+        "Cyber Void": ("#38BDF8", "rgba(168,85,247,0.55)"),
+        "24K Gold Leaf": ("#FBBF24", "rgba(251,191,36,0.60)"),
+        "Inferno Lava": ("#F97316", "rgba(239,68,68,0.65)"),
+    }
+    eq_skin = card.get("skin", "")
+    if eq_skin in SKIN_OVERRIDES:
+        accent, s_glow = SKIN_OVERRIDES[eq_skin]
+        glow_css = f"0 0 18px {s_glow}"
+
     b_col = "#FACC15" if is_cap else accent
     pos = card.get("pos", "MID")
     lvl = card.get("level", 1)
@@ -220,8 +369,8 @@ def render_mobile_card(card, badge=None, is_cap=False, inspect_key=None):
 
     top = f'<div style="font-size:9px;font-weight:900;color:#FACC15;margin-bottom:2px;">{badge}</div>' if badge else ""
     html = (
-        f'<div style="background:linear-gradient(165deg,{tint} 0%,#0B0E14 78%);'
-        f'border:1.5px solid {b_col};border-radius:12px;padding:9px 7px;text-align:center;margin-bottom:4px;">'
+        f'<div style="background:{rim_css};box-shadow:{glow_css};'
+        f'border:2px solid {b_col};border-radius:12px;padding:9px 7px;text-align:center;margin-bottom:4px;">'
         f'{top}'
         f'<div style="display:flex;justify-content:space-between;font-size:9px;font-weight:900;color:{accent};">'
         f'<span>{pos} &bull; LV.{lvl}</span><span>{var.upper()}</span></div>'
@@ -234,6 +383,7 @@ def render_mobile_card(card, badge=None, is_cap=False, inspect_key=None):
     if inspect_key and st.button("Inspect", key=inspect_key, use_container_width=True):
         open_mobile_inspector(card)
 
+
 @st.dialog("Scout Pack Unsealing")
 def open_mobile_pack_modal(pack_name, cards):
     cards_json = json.dumps(cards)
@@ -245,7 +395,7 @@ def open_mobile_pack_modal(pack_name, cards):
           box-shadow:0 10px 30px rgba(0,255,133,0.22);transition:transform .2s;">
         <div style="font-size:11px;letter-spacing:2px;color:#00FF85;font-weight:900;">OFFICIAL SCOUT VAULT</div>
         <div style="font-size:20px;font-weight:900;margin:8px 0;">{pack_name}</div>
-        <div style="font-size:12px;color:#94A3B8;margin-bottom:16px;">{len(cards)} PLAYER CARDS INSIDE</div>
+        <div style="font-size:12px;color:#94A3B8;margin-bottom:16px;">{len(cards)} ITEM(S) INSIDE</div>
         <div style="display:inline-block;background:#00FF85;color:#050608;font-weight:900;
                     padding:10px 24px;border-radius:999px;font-size:13px;letter-spacing:1px;">
           TAP TO TEAR FOIL
@@ -274,7 +424,7 @@ def open_mobile_pack_modal(pack_name, cards):
         <button id="nextBtn" onclick="flipOrNext()" style="
             margin-top:14px;background:#00FF85;color:#050608;border:none;border-radius:999px;
             padding:10px 26px;font-weight:900;font-size:13px;cursor:pointer;">
-          REVEAL CARD
+          REVEAL ITEM
         </button>
       </div>
     </div>
@@ -283,7 +433,7 @@ def open_mobile_pack_modal(pack_name, cards):
     const cards = {cards_json};
     const colors = {{
       Common:"#94A3B8", Uncommon:"#34D399", Rare:"#38BDF8", Epic:"#C084FC",
-      TOTW:"#FACC15", UCL:"#60A5FA", TOTS:"#2DD4BF", UNIQUE:"#F43F5E"
+      Legendary:"#F97316", TOTW:"#FACC15", UCL:"#60A5FA", TOTS:"#2DD4BF", UNIQUE:"#F43F5E"
     }};
     let idx = 0, flipped = false;
 
@@ -309,17 +459,20 @@ def open_mobile_pack_modal(pack_name, cards):
     function loadCard() {{
       flipped = false;
       document.getElementById("inner").style.transform = "rotateY(0deg)";
-      document.getElementById("counter").innerText = `CARD ${{idx + 1}} OF ${{cards.length}}`;
-      document.getElementById("nextBtn").innerText = "FLIP CARD";
+      document.getElementById("counter").innerText = `ITEM ${{idx + 1}} OF ${{cards.length}}`;
+      document.getElementById("nextBtn").innerText = "FLIP";
       const c = cards[idx];
-      const col = colors[c.variant] || "#00FF85";
+      const col = c.skin_accent || colors[c.variant] || "#00FF85";
       const front = document.getElementById("front");
       front.style.borderColor = col;
-      front.style.boxShadow = `0 0 24px ${{col}}44`;
-      const img = c.photo ? `<img src="${{c.photo}}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;border:2px solid ${{col}};">` : `<div style="width:96px;height:96px;border-radius:50%;border:2px solid ${{col}};line-height:92px;font-weight:900;font-size:22px;color:${{col}};">${{c.pos}}</div>`;
+      front.style.boxShadow = `0 0 24px ${{col}}55`;
+      const img = c.photo
+        ? `<img src="${{c.photo}}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;border:2px solid ${{col}};">`
+        : `<div style="width:96px;height:96px;border-radius:50%;border:2px solid ${{col}};line-height:92px;font-weight:900;font-size:22px;color:${{col}};">${{c.pos === 'SKIN' ? '🎨' : c.pos}}</div>`;
+      const topLeft = c.pos === 'SKIN' ? '🎨 SKIN' : `${{c.pos}} • LV.1`;
       front.innerHTML = `
         <div style="width:100%;display:flex;justify-content:space-between;font-size:11px;font-weight:900;color:${{col}};">
-          <span>${{c.pos}} • LV.1</span><span>${{c.variant.toUpperCase()}}</span>
+          <span>${{topLeft}}</span><span>${{c.variant.toUpperCase()}}</span>
         </div>
         ${{img}}
         <div>
@@ -328,20 +481,21 @@ def open_mobile_pack_modal(pack_name, cards):
         </div>
       `;
     }}
-  function flipOrNext() {{
+
+    function flipOrNext() {{
       if (!flipped) {{
         flipped = true;
         playTone(580, 0.32);
         document.getElementById("inner").style.transform = "rotateY(180deg)";
-        document.getElementById("nextBtn").innerText = (idx < cards.length - 1) ? "NEXT CARD →" : "DONE";
+        document.getElementById("nextBtn").innerText = (idx < cards.length - 1) ? "NEXT →" : "DONE";
       }} else if (idx < cards.length - 1) {{
         idx++;
         loadCard();
       }} else {{
         document.getElementById("stage").innerHTML = `
           <div style="padding:36px 16px;background:#0F1218;border:2px solid #00FF85;border-radius:16px;">
-            <div style="font-size:18px;font-weight:900;color:#00FF85;">ALL ${{cards.length}} CARDS ADDED TO CLUB!</div>
-            <div style="font-size:12px;color:#94A3B8;margin-top:8px;">Tap the <b>✕</b> at the top-right to return to the Store.</div>
+            <div style="font-size:18px;font-weight:900;color:#00FF85;">ADDED TO YOUR CLUB!</div>
+            <div style="font-size:12px;color:#94A3B8;margin-top:8px;">Tap <b>✕</b> at the top-right to return.</div>
           </div>
         `;
       }}
@@ -350,14 +504,15 @@ def open_mobile_pack_modal(pack_name, cards):
     """
     components.html(html_code, height=380)
 
-# --- NAVIGATION & HOME + MY CARDS ---
+
+# --- NAVIGATION ---
 inbox_rows = get_user_inbox(st.session_state.username)
 unread_cnt = sum(1 for m in inbox_rows if not m.get("is_read", False))
 inbox_lbl = f"📬 Inbox ({unread_cnt})" if unread_cnt else "📬 Inbox"
 
 tab = st.selectbox(
     "Screen",
-    ["🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market", "🧩 SBCs", "⚔️ H2H", "📅 Schedule", "🏆 LEADERBOARD", "👤 PROFILES", inbox_lbl],
+    ["🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market", "🧩 SBCs", "⚔️ H2H", "🏆 Leaderboard", "👤 Profiles", "📅 Schedule", inbox_lbl],
     label_visibility="collapsed",
 )
 
@@ -368,7 +523,8 @@ if tab == "🏠 Home":
 
     st.markdown(f"**Daily Check-In** • Streak: `{streak} Days`")
     if st.button("✅ Claimed Today (+20 Coins)" if claimed_today else "🎁 Claim Daily +20 Coins", disabled=claimed_today, type="primary", use_container_width=True):
-        st.session_state.coins += 20
+        st.session_state.coins = int(st.session_state.get("coins", 0)) + 20
+        st.session_state.scouting_points = st.session_state.coins
         st.session_state.last_daily_claim = today_str
         st.session_state.daily_streak = streak + 1
         save_user_profile()
@@ -378,7 +534,7 @@ if tab == "🏠 Home":
     opp = st.session_state.get("next_opponent", ["Chelsea", 49])
     opp_name = opp[0] if isinstance(opp, (list, tuple)) else str(opp)
     st.markdown(f"**Next Fixture (MW {mw_num}):** `{club_name}` vs `{opp_name}`")
-    st.markdown(f"**Last MW Score:** `{st.session_state.get('last_mw_score', 0):.1f} pts` • **Club Cards:** `{len(st.session_state.owned_cards)}`")
+    st.markdown(f"**Last MW Score:** `{st.session_state.get('last_mw_score', 0):.1f} pts` • **Club Cards:** `{len(st.session_state.owned_cards)}` • **Skins:** `{len(st.session_state.get('owned_skins', []))}`")
 
     if st.button("Switch Manager / Log Out", use_container_width=True):
         for k in list(st.session_state.keys()):
@@ -411,20 +567,34 @@ elif tab == "⚽ Pitch":
         if st.session_state.get("pitch_captain") not in lineup:
             st.session_state.pitch_captain = lineup[0]
 
-        is_locked = (st.session_state.get("submitted_squad_mw") == mw_num)
-        status_txt = f"MW {mw_num} LOCKED" if is_locked else f"MW {mw_num} OPEN"
+        cur_mw = int(st.session_state.get("matchweek", mw_num))
+        now_utc = _dt.datetime.now(_dt.timezone.utc)
+        kickoffs = get_mw_kickoff_times(cur_mw)
+        first_ko = min(kickoffs) if kickoffs else None
+        is_deadline_passed = bool(first_ko and now_utc >= (first_ko - _dt.timedelta(minutes=60)))
+        is_manually_locked = (st.session_state.get("submitted_squad_mw") == cur_mw)
+        is_locked = is_deadline_passed or is_manually_locked
+
+        if is_deadline_passed:
+            status_txt = f"MW {cur_mw} LOCKED (60M BEFORE KICKOFF)"
+        elif is_manually_locked:
+            status_txt = f"MW {cur_mw} SUBMITTED & LOCKED"
+        else:
+            status_txt = f"MW {cur_mw} OPEN"
+
         st.markdown(f'<div style="background:#0F1218;border-left:4px solid {"#EF4444" if is_locked else "#00FF85"};border-radius:8px;padding:10px 12px;margin-bottom:8px;font-weight:800;font-size:13px;">SQUAD STATUS: {status_txt}</div>', unsafe_allow_html=True)
 
-        if not is_locked:
-            if st.button(f"SUBMIT & LOCK MW {mw_num} SQUAD", type="primary", use_container_width=True):
-                st.session_state.submitted_squad_mw = mw_num
-                save_user_profile()
-                st.rerun()
-        else:
-            if st.button("EDIT SQUAD (UNLOCK)", use_container_width=True):
-                st.session_state.submitted_squad_mw = None
-                save_user_profile()
-                st.rerun()
+        if not is_deadline_passed:
+            if not is_manually_locked:
+                if st.button(f"SUBMIT & LOCK MW {cur_mw} SQUAD", type="primary", use_container_width=True):
+                    st.session_state.submitted_squad_mw = cur_mw
+                    save_user_profile()
+                    st.rerun()
+            else:
+                if st.button("EDIT SQUAD (BEFORE DEADLINE)", use_container_width=True):
+                    st.session_state.submitted_squad_mw = None
+                    save_user_profile()
+                    st.rerun()
 
         slots = ["GK", "DEF", "MID", "FWD", "FLEX"]
         with st.expander("⚙️ Lineup, Captain & Chip", expanded=False):
@@ -436,7 +606,9 @@ elif tab == "⚽ Pitch":
                 cur = new_l[i] if new_l[i] in opts else opts[0]
                 new_l[i] = st.selectbox(f"{slots[i]}", opts, index=opts.index(cur), format_func=lambda u: uid_map[u]["name"], disabled=is_locked, key=f"mp_s_{i}")
             cap = st.selectbox("👑 Captain (2x)", new_l, index=new_l.index(st.session_state.pitch_captain), format_func=lambda u: uid_map[u]["name"], disabled=is_locked, key="mp_cap")
-            chip = st.selectbox("⚡ Chip", ["None", "Triple Captain (2.5x)", "All-Out Attack (+4 FWD/MID)", "Park the Bus (+5 GK/DEF)"], disabled=is_locked, key="mp_chip")
+            chip_opts = ["None", "Triple Captain (2.5x)", "All-Out Attack (+4 FWD/MID)", "Park the Bus (+5 GK/DEF)"]
+            cur_ch = st.session_state.get("active_chip", "None")
+            chip = st.selectbox("⚡ Chip", chip_opts, index=chip_opts.index(cur_ch) if cur_ch in chip_opts else 0, disabled=is_locked, key="mp_chip")
             if not is_locked and st.button("Save Tactics", use_container_width=True):
                 st.session_state.pitch_lineup = new_l
                 st.session_state.pitch_captain = cap
@@ -455,61 +627,216 @@ elif tab == "⚽ Pitch":
                     is_c = (card["uid"] == cap_uid)
                     render_mobile_card(card, badge="👑 CAPTAIN" if is_c else slots[s_idx], is_cap=is_c)
 
-        if st.button("⚽ KICK OFF MATCHWEEK", type="primary", use_container_width=True):
-            tot = 0.0
-            for c in active:
-                is_c = (c["uid"] == cap_uid)
-                pts = round(random.uniform(9.0, 22.0) * (2.0 if is_c else 1.0), 1)
-                tot = round(tot + pts, 1)
-                c["xp"] = int(c.get("xp", 0)) + 25
-                if c["xp"] >= 100:
-                    c["level"] = int(c.get("level", 1)) + 1
-                    c["xp"] -= 100
-            won_coins = min(45, max(25, int(tot // 4)))
-            st.session_state.coins += won_coins
-            st.session_state.last_mw_score = tot
-            save_user_profile()
-            st.success(f"Full-Time: {tot:.1f} PTS • +🪙 {won_coins} Coins!")
+        # Official Real Match Feed Kickoff (Locked until all 10 games finish)
+        def normalize_name_str(txt):
+            s = str(txt).strip().lower().replace("ß", "ss").replace("ı", "i").replace("ø", "o")
+            return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
+        def match_player_stat(card_name, f_map):
+            c_clean = normalize_name_str(card_name)
+            norm_map = {normalize_name_str(k): val for k, val in f_map.items()}
+            if c_clean in norm_map:
+                return norm_map[c_clean]
+            parts = c_clean.replace(".", "").split()
+            last = parts[-1] if parts else c_clean
+            first_init = parts[0][0] if len(parts) > 1 and parts[0] else ""
+            for k, val in norm_map.items():
+                k_parts = k.replace(".", "").split()
+                k_last = k_parts[-1] if k_parts else k
+                k_init = k_parts[0][0] if len(k_parts) > 1 and k_parts[0] else ""
+                if last == k_last and (not first_init or not k_init or first_init == k_init):
+                    return val
+            return None
+
+        already_scored_this_mw = (int(st.session_state.get("scored_mw", 0)) == cur_mw)
+        logged_cnt, total_cnt, is_mw_complete = get_mw_completion_status(cur_mw)
+
+        if already_scored_this_mw:
+            st.info(f"✅ Matchweek {cur_mw} already scored! Tap **Save Score & Advance to Main** below.")
+        elif not is_mw_complete:
+            st.button(
+                f"🔒 KICK OFF LOCKED ({logged_cnt}/{total_cnt} GAMES FINISHED)",
+                key="mob_btn_kickoff_locked",
+                disabled=True,
+                use_container_width=True,
+            )
+        else:
+            if st.button("⚽ KICK OFF MATCHWEEK & CALCULATE STATS", key="mob_btn_kickoff_stats", type="primary", use_container_width=True):
+                all_match_rows = sb_select("match_results") or []
+                mw_rows = [r for r in all_match_rows if int(r.get("mw", 0)) == cur_mw]
+                feed_map = {}
+                for r in mw_rows:
+                    for pname, st_data in (r.get("player_stats") or {}).items():
+                        feed_map[pname] = (st_data, r)
+
+                player_reports = []
+                total_squad_pts = 0.0
+
+                for c in active:
+                    is_c = (str(c.get("uid")) == str(cap_uid))
+                    var = c.get("variant", "Common")
+                    pos = c.get("pos", "MID")
+                    lvl = int(c.get("level", 1))
+                    base_tgt = int(c.get("base_target", BASE_TARGETS.get(var, 45)))
+                    target = max(25, base_tgt - (lvl - 1)) + (6 if is_c else 0)
+                    edition_bonus = {
+                        "Common": 0, "Uncommon": 2, "Rare": 4, "Epic": 6,
+                        "TOTW": 7, "UCL": 8, "TOTS": 9, "UNIQUE": 11,
+                    }.get(var, 0) + (lvl - 1)
+
+                    matched_entry = match_player_stat(c["name"], feed_map)
+                    if matched_entry is not None:
+                        st_data, match_row = matched_entry
+                        mins_played = int(st_data.get("mins", 0))
+                        goals = int(st_data.get("goals", 0))
+                        assists = int(st_data.get("assists", 0))
+                        is_home = c.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
+                        gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
+                        raw_pts = 0.0 if mins_played <= 0 else float(
+                            st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc)
+                        )
+                    else:
+                        goals, assists, raw_pts = 0, 0, 0.0
+
+                    chip_choice = st.session_state.get("active_chip", "None")
+                    chip_bonus = 0.0
+                    if chip_choice == "All-Out Attack (+4 FWD/MID)" and pos in ("FWD", "MID"):
+                        chip_bonus = 4.0
+                    elif chip_choice == "Park the Bus (+5 GK/DEF)" and pos in ("GK", "DEF"):
+                        chip_bonus = 5.0
+
+                    if raw_pts <= 0:
+                        applied_bonus = 0.0
+                        subtotal = 0.0
+                    else:
+                        applied_bonus = edition_bonus + chip_bonus
+                        subtotal = raw_pts + applied_bonus
+
+                    mult = 2.5 if (is_c and chip_choice == "Triple Captain (2.5x)") else (2.0 if is_c else 1.0)
+                    final_pts = round(subtotal * mult, 1)
+                    hit_target = (raw_pts > 0) and (final_pts >= target)
+
+                    if lvl < 15:
+                        c["xp"] = int(c.get("xp", 0)) + 10
+                        if c["xp"] >= 100:
+                            c["level"] = min(15, lvl + 1)
+                            c["xp"] -= 100
+
+                    total_squad_pts = round(total_squad_pts + final_pts, 1)
+                    player_reports.append({
+                        "name": c["name"], "pos": pos, "is_cap": is_c,
+                        "goals": goals, "assists": assists, "raw_pts": raw_pts,
+                        "bonus": applied_bonus, "target": target, "hit_target": hit_target, "pts": final_pts,
+                    })
+
+                won_coins = min(45, max(25, int(total_squad_pts // 4)))
+                st.session_state.coins = int(st.session_state.get("coins", 0)) + won_coins
+                st.session_state.scouting_points = st.session_state.coins
+                st.session_state["scored_mw"] = cur_mw
+                st.session_state["last_mw_score"] = total_squad_pts
+                st.session_state["last_mw_lineup"] = [{"name": r["name"], "pos": r["pos"], "pts": r["pts"]} for r in player_reports]
+                st.session_state["last_mw_played_date"] = _dt.date.today().isoformat()
+                st.session_state["last_report"] = {
+                    "mw": cur_mw, "total_pts": total_squad_pts, "coins_earned": won_coins, "players": player_reports,
+                }
+                save_user_profile()
+                st.rerun()
+
+        report = st.session_state.get("last_report")
+        if report:
+            banner_html = (
+                f'<div style="background:linear-gradient(135deg,#161B24 0%,#0D1016 100%);border:2px solid #00FF85;border-radius:12px;padding:12px;margin:10px 0;text-align:center;">'
+                f'<div style="font-size:10px;font-weight:800;color:#94A3B8;">FULL-TIME MATCHWEEK {report.get("mw", cur_mw)}</div>'
+                f'<div style="font-size:20px;font-weight:900;color:#FFFFFF;margin:3px 0;">TOTAL: <span style="color:#00FF85;">{report["total_pts"]:.1f} PTS</span></div>'
+                f'<div style="font-size:12px;font-weight:800;color:#FACC15;">+🪙 {report["coins_earned"]} Coins &amp; +10 XP</div>'
+                f'</div>'
+            )
+            st.markdown(banner_html, unsafe_allow_html=True)
+
+            for p in report.get("players", []):
+                sc = "#00FF85" if p["hit_target"] else "#F87171"
+                row_card = (
+                    f'<div style="background:#121620;border:1px solid {sc};border-radius:10px;padding:8px 12px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">'
+                    f'<div>'
+                    f'<div style="font-size:13px;font-weight:900;color:#FFFFFF;">{p["name"]}{" 👑" if p["is_cap"] else ""} <span style="font-size:10px;color:#94A3B8;">({p["pos"]})</span></div>'
+                    f'<div style="font-size:11px;color:#CBD5E1;">Base: {p["raw_pts"]:.1f} | Bonus: +{p["bonus"]:.0f} | G:{p["goals"]} A:{p["assists"]}</div>'
+                    f'</div>'
+                    f'<div style="font-size:20px;font-weight:900;color:{sc};">{p["pts"]:.1f}</div>'
+                    f'</div>'
+                )
+                st.markdown(row_card, unsafe_allow_html=True)
+
+            if st.button("➡️ SAVE SCORE & ADVANCE TO MAIN", key="mob_btn_advance_main", type="primary", use_container_width=True):
+                if not st.session_state.get(f"adv_committed_mw_{cur_mw}", False):
+                    st.session_state.total_pts = round(float(st.session_state.get("total_pts", 0)) + float(report.get("total_pts", 0)), 1)
+                    st.session_state[f"adv_committed_mw_{cur_mw}"] = True
+                st.session_state["scored_mw"] = cur_mw
+                st.session_state.matchweek = get_current_active_mw(cur_mw)
+                st.session_state.submitted_squad_mw = None
+                st.session_state.active_chip = "None"
+                st.session_state.pop("last_report", None)
+                save_user_profile()
+                st.rerun()
 
 elif tab == "🛒 Store":
     coins = int(st.session_state.get("coins", 0))
-
-    SKIN_OVERRIDES = {
-    "Neon Pitch": ("linear-gradient(135deg, #00FF85 0%, #059669 50%, #00FF85 100%)", "#00FF85", "rgba(0,255,133,0.55)"),
-    "Cyber Void": ("linear-gradient(135deg, #38BDF8 0%, #A855F7 50%, #EC4899 100%)", "#38BDF8", "rgba(168,85,247,0.65)"),
-    "24K Gold Leaf": ("linear-gradient(135deg, #FDE047 0%, #D97706 50%, #FEF08A 100%)", "#FBBF24", "rgba(251,191,36,0.70)"),
-    "Inferno Lava": ("linear-gradient(135deg, #EF4444 0%, #F97316 50%, #FACC15 100%)", "#F97316", "rgba(239,68,68,0.75)"),
-}
-eq_skin = card.get("skin", "")
-if eq_skin in SKIN_OVERRIDES:
-    rim_css, accent, s_glow = SKIN_OVERRIDES[eq_skin]
-
+    today_iso = _dt.date.today().isoformat()
 
     packs = [
-        {"name": "CLUBHOUSE STARTER", "cost": 0, "count": 5, "pool": ["Common"]},
-        {"name": "STARTER PACK", "cost": 200, "count": 5, "pool": ["Common", "Uncommon", "Rare"]},
-        {"name": "TOTW PACK", "cost": 275, "count": 2, "pool": ["TOTW"]},
-        {"name": "ELITE PROMO PACK", "cost": 475, "count": 1, "pool": ["Epic", "UCL"]},
+        {"key": "free", "name": "CLUBHOUSE STARTER", "cost": 0, "count": 1, "pool": ["Common"]},
+        {"key": "standard", "name": "STARTER PACK", "cost": 200, "count": 5, "pool": ["Common", "Uncommon", "Rare"]},
+        {"key": "totw", "name": "TOTW PACK", "cost": 275, "count": 2, "pool": ["TOTW"]},
+        {"key": "elite", "name": "ELITE PROMO PACK", "cost": 475, "count": 1, "pool": ["Epic", "UCL"]},
+        {"key": "skin_pack", "name": "🎨 FOIL & SKIN PACK", "cost": 250, "count": 1, "pool": ["Cosmetic Skin"]},
     ]
 
-
     for idx_p, p in enumerate(packs):
-        is_free = (p["cost"] == 0)
-        can_buy = True if is_free else (coins >= p["cost"])
-        btn_label = "OPEN FREE PACK (0 Coins)" if is_free else f"🪙 {p['cost']} Coins"
+        is_free = (p["key"] == "free")
+        free_claimed = (is_free and st.session_state.get("last_free_pack_date") == today_iso)
+        can_buy = (not free_claimed) and (coins >= p["cost"])
+        btn_label = "CLAIMED TODAY" if free_claimed else ("OPEN FREE PACK (1x/Day)" if is_free else f"🪙 {p['cost']} Coins")
+        sub_txt = "1 Random Card Skin (Neon Pitch, Cyber Void, 24K Gold, Inferno Lava)" if p["key"] == "skin_pack" else f"{p['count']} Cards • {', '.join(p['pool'])}"
 
-        st.markdown(
+        pack_box = (
             f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.12);border-left:4px solid #00FF85;border-radius:10px;padding:10px 12px;margin-bottom:6px;">'
-            f'<b>{p["name"]}</b><br><span style="font-size:11px;color:#94A3B8;">{p["count"]} Cards • {", ".join(p["pool"])}</span></div>',
-            unsafe_allow_html=True,
+            f'<b>{p["name"]}</b><br><span style="font-size:11px;color:#94A3B8;">{sub_txt}</span>'
+            f'</div>'
         )
+        st.markdown(pack_box, unsafe_allow_html=True)
 
         if st.button(btn_label, key=f"mob_store_btn_{idx_p}", disabled=not can_buy, type="primary" if can_buy else "secondary", use_container_width=True):
-            pulled = [mint_special_card(random.choice(p["pool"])) for _ in range(p["count"])]
-            if not is_free:
+            if p["key"] == "skin_pack":
+                skin_pool = [
+                    ("Neon Pitch", "Common", 50, "#00FF85"),
+                    ("Cyber Void", "Rare", 30, "#38BDF8"),
+                    ("24K Gold Leaf", "Epic", 15, "#FBBF24"),
+                    ("Inferno Lava", "Legendary", 5, "#F97316"),
+                ]
+                _, _, s_weights, _ = zip(*skin_pool)
+                won_skin, won_tier, _, s_acc = skin_pool[random.choices(range(len(skin_pool)), weights=s_weights, k=1)[0]]
                 st.session_state.coins = coins - p["cost"]
-            st.session_state.owned_cards.extend(pulled)
+                st.session_state.scouting_points = st.session_state.coins
+                owned_skins = list(st.session_state.get("owned_skins", []))
+                owned_skins.append(won_skin)
+                st.session_state["owned_skins"] = owned_skins
+                pulled = [{
+                    "name": won_skin,
+                    "pos": "SKIN",
+                    "club": f"{won_tier} Border",
+                    "variant": won_tier,
+                    "skin_accent": s_acc,
+                    "photo": "",
+                }]
+            else:
+                pulled = [mint_special_card(random.choice(p["pool"])) for _ in range(p["count"])]
+                if is_free:
+                    st.session_state["last_free_pack_date"] = today_iso
+                else:
+                    st.session_state.coins = coins - p["cost"]
+                    st.session_state.scouting_points = st.session_state.coins
+                st.session_state.owned_cards.extend(pulled)
 
+            st.session_state["last_pack_opened_date"] = today_iso
             save_user_profile()
             st.session_state.mob_last_pack = pulled
             st.session_state.mob_pack_title = p["name"]
@@ -526,11 +853,11 @@ elif tab == "📈 Market":
     t_buy, t_sell = st.tabs(["🛒 Browse", "📤 Sell"])
 
     with t_sell:
-        lineup_uids = set(st.session_state.get("pitch_lineup", []))
+        lineup_uids = {str(u) for u in st.session_state.get("pitch_lineup", [])}
         all_owned = st.session_state.get("owned_cards", [])
-        bench = [c for c in all_owned if c.get("uid") not in lineup_uids]
+        bench = [c for c in all_owned if str(c.get("uid")) not in lineup_uids]
         if not bench:
-            st.warning(f"No bench cards available to sell ({len(all_owned)} total cards, {len(lineup_uids)} locked in starting lineup).")
+            st.warning("No bench cards available to sell.")
         else:
             pick = st.selectbox("Card", bench, format_func=lambda c: f"{c.get('name','Player')} ({c.get('variant','Common')})", key="mob_sell_pick")
             lo, hi = PRICE_LIMITS.get(pick.get("variant", "Common"), (10, 5000))
@@ -539,31 +866,24 @@ elif tab == "📈 Market":
             st.caption(f"You receive: 🪙 {math.floor(ask * 0.95):,} (5% tax)")
             if st.button("List Card", type="primary", use_container_width=True, key="mob_sell_btn"):
                 sb_insert("market_listings", {"seller": my_user, "price": int(ask), "card_json": pick})
-                st.session_state.owned_cards = [c for c in all_owned if c.get("uid") != pick.get("uid")]
+                st.session_state.owned_cards = [c for c in all_owned if str(c.get("uid")) != str(pick.get("uid"))]
                 save_user_profile()
                 st.rerun()
 
     with t_buy:
         if not listings:
-            st.info("No active transfer listings found in database.")
+            st.info("No active transfer listings found.")
         else:
             for i in range(0, len(listings), 2):
                 cols = st.columns(2, gap="small")
                 for ci, item in enumerate(listings[i:i+2]):
                     with cols[ci]:
-                        # Safely extract card data from any possible column name
-                        c_data = (
-                            item.get("card_json")
-                            or item.get("card_data")
-                            or item.get("card")
-                            or next((v for v in item.values() if isinstance(v, dict) and "name" in v), {})
-                        )
+                        c_data = item.get("card_json") or item.get("card_data") or item.get("card") or {}
                         if isinstance(c_data, str):
                             try:
                                 c_data = json.loads(c_data)
                             except Exception:
                                 c_data = {}
-
                         price = int(item.get("price", 0))
                         seller = item.get("seller") or item.get("seller_username") or "Unknown"
                         is_mine = (seller == my_user)
@@ -571,8 +891,6 @@ elif tab == "📈 Market":
 
                         if c_data:
                             render_mobile_card(c_data, badge="YOURS" if is_mine else f"@{seller}")
-                        else:
-                            st.warning(f"Unrecognized card format. Keys: {list(item.keys())}")
 
                         if is_mine:
                             if st.button("Cancel", key=f"mc_{item.get('id', i)}_{ci}", use_container_width=True):
@@ -585,15 +903,108 @@ elif tab == "📈 Market":
                             if st.button(f"🪙 {price:,}", key=f"mb_{item.get('id', i)}_{ci}", disabled=not can_buy, type="primary" if can_buy else "secondary", use_container_width=True):
                                 sb_delete("market_listings", "id", item["id"])
                                 st.session_state.coins = my_coins - price
+                                st.session_state.scouting_points = st.session_state.coins
                                 if c_data:
                                     st.session_state.owned_cards.append(c_data)
                                 save_user_profile()
                                 payout = math.floor(price * 0.95)
                                 s_rows = sb_select("players_save", "username", seller)
                                 if s_rows:
-                                    sb_upsert("players_save", {"username": seller, "coins": int(s_rows[0].get("coins", 0)) + payout, "cards_json": s_rows[0].get("cards_json")})
+                                    sb_update("players_save", "username", seller, {"coins": int(s_rows[0].get("coins", 0)) + payout})
                                 push_inbox_alert(seller, "SALE", f"Sold {c_data.get('name', 'Card')}", f"{my_user} bought your card for +{payout} Coins (after 5% tax).")
                                 st.rerun()
+
+elif tab == "🏆 Leaderboard":
+    st.subheader("🏆 SEASON SCORE LEADERBOARD")
+    all_rows = sb_select("players_save") or []
+    standings = []
+    for r in all_rows:
+        uname = str(r.get("username", "")).strip()
+        if not uname:
+            continue
+        c_json = r.get("cards_json") or {}
+        if isinstance(c_json, str):
+            try:
+                c_json = json.loads(c_json)
+            except Exception:
+                c_json = {}
+        club = str(c_json.get("club_name", "Arsenal")).split(" (")[0]
+        season_pts = round(float(c_json.get("total_pts", 0.0)), 1)
+        last_mw = round(float(c_json.get("last_mw_score", 0.0)), 1)
+        standings.append({"username": uname, "club": club, "season_pts": season_pts, "last_mw": last_mw})
+
+    standings.sort(key=lambda x: (x["season_pts"], x["last_mw"]), reverse=True)
+    my_user = st.session_state.get("username", "")
+
+    for rank, mgr in enumerate(standings, start=1):
+        is_me = (mgr["username"] == my_user)
+        medal = "🥇" if rank == 1 else ("🥈" if rank == 2 else ("🥉" if rank == 3 else f"#{rank}"))
+        border_c = "#00FF85" if is_me else ("#FBBF24" if rank == 1 else "rgba(255,255,255,0.12)")
+        bg_c = "linear-gradient(90deg, rgba(0,255,133,0.14) 0%, #111620 100%)" if is_me else "#111620"
+        row_html = (
+            f'<div style="background:{bg_c};border:1px solid {border_c};border-radius:10px;padding:10px 12px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">'
+            f'<div>'
+            f'<div style="font-size:14px;font-weight:900;color:#FFFFFF;">{medal} @{mgr["username"]}{" ⭐" if is_me else ""}</div>'
+            f'<div style="font-size:11px;color:#94A3B8;">{mgr["club"]} &bull; Last MW: {mgr["last_mw"]:.1f}</div>'
+            f'</div>'
+            f'<div style="font-size:16px;font-weight:900;color:#FBBF24;">🏆 {mgr["season_pts"]:,.1f}</div>'
+            f'</div>'
+        )
+        st.markdown(row_html, unsafe_allow_html=True)
+
+elif tab == "👤 Profiles":
+    st.subheader("👤 MANAGER PROFILES")
+    all_profiles = sb_select("players_save") or []
+    usernames = sorted([str(r.get("username", "")) for r in all_profiles if r.get("username")])
+    if usernames:
+        my_u = st.session_state.get("username", usernames[0])
+        picked_user = st.selectbox("Select Manager", options=usernames, index=usernames.index(my_u) if my_u in usernames else 0, key="mob_prof_sel")
+        prof_row = next((r for r in all_profiles if str(r.get("username")) == picked_user), {})
+        c_json = prof_row.get("cards_json") or {}
+        if isinstance(c_json, str):
+            try:
+                c_json = json.loads(c_json)
+            except Exception:
+                c_json = {}
+        p_club = str(c_json.get("club_name", "Arsenal")).split(" (")[0]
+        p_pts = float(c_json.get("total_pts", 0.0))
+        p_cards = c_json.get("owned_cards", [])
+
+        hdr_html = (
+            f'<div style="background:#131823;border:1px solid #38BDF8;border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">'
+            f'<div>'
+            f'<div style="font-size:17px;font-weight:900;color:#FFFFFF;">@{picked_user}</div>'
+            f'<div style="font-size:11px;color:#94A3B8;">{p_club} &bull; 🃏 {len(p_cards)} Cards</div>'
+            f'</div>'
+            f'<div style="font-size:18px;font-weight:900;color:#FBBF24;">🏆 {p_pts:,.1f}</div>'
+            f'</div>'
+        )
+        st.markdown(hdr_html, unsafe_allow_html=True)
+
+        rarity_rank = {"Common": 1, "Uncommon": 2, "Rare": 3, "Epic": 4, "TOTW": 5, "UCL": 6, "TOTS": 7, "UNIQUE": 8}
+        best_cards = sorted(
+            p_cards,
+            key=lambda c: (rarity_rank.get(c.get("variant", "Common"), 1), int(c.get("level", 1)), int(c.get("xp", 0))),
+            reverse=True,
+        )[:5]
+        st.markdown("**🌟 Top 5 Showcase Cards**")
+        for row_i in range(0, len(best_cards), 2):
+            pair = best_cards[row_i : row_i + 2]
+            cols = st.columns(2, gap="small")
+            for c_i, sc in enumerate(pair):
+                with cols[c_i]:
+                    render_mobile_card(sc)
+
+elif tab == "📅 Schedule":
+    sel_mw = st.selectbox("Matchweek", sorted(MOBILE_SCHEDULE.keys()), index=max(0, min(37, int(mw_num) - 1)), format_func=lambda m: f"Matchweek {m}")
+    for g in MOBILE_SCHEDULE.get(sel_mw, []):
+        sched_html = (
+            f'<div style="background:#111620;border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:10px 12px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">'
+            f'<span style="font-size:13px;font-weight:800;color:#FFFFFF;">{g["home"]} vs {g["away"]}</span>'
+            f'<span style="font-size:11px;color:#94A3B8;font-weight:700;">{g["date"]}</span>'
+            f'</div>'
+        )
+        st.markdown(sched_html, unsafe_allow_html=True)
 
 elif tab == "🧩 SBCs":
     sbcs = [
@@ -601,14 +1012,14 @@ elif tab == "🧩 SBCs":
         {"id": "sbc_totw", "title": "TOTW Upgrade", "req_count": 3, "req_var": "Rare", "reward_var": "TOTW", "reward_name": "Alexander Isak"},
     ]
     claimed = set(st.session_state.get("claimed_sbcs", []))
-    lineup_uids = set(st.session_state.get("pitch_lineup", []))
+    lineup_uids = {str(u) for u in st.session_state.get("pitch_lineup", [])}
     for s in sbcs:
         done = s["id"] in claimed
-        elig = [c for c in st.session_state.owned_cards if c.get("uid") not in lineup_uids and c.get("variant") == s["req_var"]]
+        elig = [c for c in st.session_state.owned_cards if str(c.get("uid")) not in lineup_uids and c.get("variant") == s["req_var"]]
         st.markdown(f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-left:4px solid #00FF85;border-radius:10px;padding:10px 12px;margin-bottom:6px;"><b>{s["title"]}</b><br><span style="font-size:11px;color:#94A3B8;">Submit {s["req_count"]}x {s["req_var"]} ({len(elig)}/{s["req_count"]} ready) → {s["reward_var"]} {s["reward_name"]}</span></div>', unsafe_allow_html=True)
         if st.button("✅ Completed" if done else f"Submit {s['req_count']} Cards", key=f"msbc_{s['id']}", disabled=done or len(elig) < s["req_count"], use_container_width=True):
-            used_uids = {c["uid"] for c in elig[:s["req_count"]]}
-            st.session_state.owned_cards = [c for c in st.session_state.owned_cards if c.get("uid") not in used_uids]
+            used_uids = {str(c["uid"]) for c in elig[:s["req_count"]]}
+            st.session_state.owned_cards = [c for c in st.session_state.owned_cards if str(c.get("uid")) not in used_uids]
             new_c = {"uid": f"sbc_{random.randint(100000,999999)}", "name": s["reward_name"], "pos": "MID", "club": "Premier League", "variant": s["reward_var"], "level": 1, "xp": 0}
             st.session_state.owned_cards.append(new_c)
             st.session_state.claimed_sbcs = list(claimed | {s["id"]})
@@ -627,13 +1038,15 @@ elif tab == "⚔️ H2H":
             won = my_score >= opp_s
             st.session_state.league_pts = max(0, l_pts + (25 if won else -10))
             st.session_state.coins += 20 if won else 5
+            st.session_state.scouting_points = st.session_state.coins
+            st.session_state["last_h2h_played_date"] = _dt.date.today().isoformat()
             save_user_profile()
             st.success(f"{'WIN' if won else 'LOSS'} vs {riv['username']} ({my_score:.1f} - {opp_s:.1f})")
     if my_score <= 0:
         st.caption("Play a Matchweek in Pitch first to set your H2H score.")
 
 elif tab == "📅 Schedule":
-    sel_mw = st.selectbox("Matchweek", list(range(1, 39)), index=max(0, min(37, mw_num - 1)), format_func=lambda m: f"Matchweek {m}")
+    sel_mw = st.selectbox("Matchweek", list(range(1, 39)), index=max(0, min(37, int(mw_num) - 1)), format_func=lambda m: f"Matchweek {m}")
     logged_map = {
         (int(r["mw"]), r["home_team"], r["away_team"]): f"{r['home_goals']} - {r['away_goals']}"
         for r in (sb_select("match_results") or [])
@@ -647,21 +1060,16 @@ elif tab == "📅 Schedule":
         final_score = logged_map.get((int(sel_mw), g["home"], g["away"]))
         badge_txt = f"FT {final_score}" if final_score else g["date"]
 
-        st.markdown(f"""
-        <div style="background:#0F1218;border:1px solid rgba(255,255,255,0.09);border-radius:10px;padding:9px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;">
-            <span style="flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{h_img}{g['home']}</span>
-            <span style="background:rgba(0,255,133,0.12);color:#00FF85;padding:2px 7px;border-radius:6px;font-size:10px;margin:0 5px;">{badge_txt}</span>
-            <span style="flex:1;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{g['away']}{a_img}</span>
-        </div>
-        """, unsafe_allow_html=True)
+        sched_html = (
+            f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.09);border-radius:10px;padding:9px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;">'
+            f'<span style="flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{h_img}{g["home"]}</span>'
+            f'<span style="background:rgba(0,255,133,0.12);color:#00FF85;padding:2px 7px;border-radius:6px;font-size:10px;margin:0 5px;">{badge_txt}</span>'
+            f'<span style="flex:1;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{g["away"]}{a_img}</span>'
+            f'</div>'
+        )
+        st.markdown(sched_html, unsafe_allow_html=True)
 
-elif tab == inbox_lbl:
-    if not inbox_rows:
-        st.info("Your Club Inbox is empty.")
-    for m in inbox_rows:
-        st.markdown(f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-left:3px solid #00FF85;border-radius:10px;padding:10px 12px;margin-bottom:8px;"><div style="font-size:10px;color:#00FF85;font-weight:800;">{m.get("category","UPDATE")}</div><div style="font-size:13px;font-weight:900;color:#FFF;">{m.get("title","")}</div><div style="font-size:12px;color:#CBD5E1;">{m.get("body","")}</div></div>', unsafe_allow_html=True)
-
-if current_tab == "🏆 LEADERBOARD":
+elif tab == "🏆 LEADERBOARD":
     st.subheader("🏆 SEASON SCORE LEADERBOARD")
     st.caption("Live standings across all registered managers ranked by total Season Points.")
 
@@ -704,8 +1112,7 @@ if current_tab == "🏆 LEADERBOARD":
         )
         st.markdown(row_html, unsafe_allow_html=True)
 
-
-if current_tab == "👤 PROFILES":
+elif tab == "👤 PROFILES":
     st.subheader("👤 MANAGER PROFILES")
     all_profiles = sb_select("players_save") or []
     usernames = sorted([str(r.get("username", "")) for r in all_profiles if r.get("username")])
@@ -755,4 +1162,11 @@ if current_tab == "👤 PROFILES":
             cols = st.columns(2, gap="small")
             for c_i, sc in enumerate(pair):
                 with cols[c_i]:
-                    render_collectible_card(sc, locked=False, clickable_uid=None, compact=True)
+                    render_mobile_card(sc)
+
+elif tab == inbox_lbl:
+    if not inbox_rows:
+        st.info("Your Club Inbox is empty.")
+    for m in inbox_rows:
+        st.markdown(f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-left:3px solid #00FF85;border-radius:10px;padding:10px 12px;margin-bottom:8px;"><div style="font-size:10px;color:#00FF85;font-weight:800;">{m.get("category","UPDATE")}</div><div style="font-size:13px;font-weight:900;color:#FFF;">{m.get("title","")}</div><div style="font-size:12px;color:#CBD5E1;">{m.get("body","")}</div></div>', unsafe_allow_html=True)
+
