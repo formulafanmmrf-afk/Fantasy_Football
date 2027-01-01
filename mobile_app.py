@@ -542,18 +542,11 @@ inbox_rows = get_user_inbox(st.session_state.username)
 unread_cnt = sum(1 for m in inbox_rows if not m.get("is_read", False))
 inbox_lbl = f"📬 Inbox ({unread_cnt})" if unread_cnt else "📬 Inbox"
 
-nav_items = [
-    "🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market",
-    "🧩 SBCs", "⚔️ H2H", "🏆 LEADERBOARD", "👤 PROFILES", "📅 Schedule", inbox_lbl
-]
-tab = st.pills(
+tab = st.selectbox(
     "Screen",
-    options=nav_items,
-    default="🏠 Home",
-    selection_mode="single",
+    ["🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market", "🧩 SBCs", "⚔️ H2H", "🏆 Leaderboard", "👤 Profiles", "📅 Schedule", inbox_lbl],
     label_visibility="collapsed",
-) or "🏠 Home"
-
+)
 
 if tab == "🏠 Home":
     today_str = _dt.date.today().isoformat()
