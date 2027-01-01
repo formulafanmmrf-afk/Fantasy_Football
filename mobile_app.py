@@ -93,13 +93,15 @@ div[data-testid="stButton"] > button {
     border-radius: 10px !important;
     font-weight: 800 !important;
 
-div[class*="st-key-mob_task_"] button,
-div[class*="st-key-mob_open_sbc_"] button {
-    min-height: 32px !important;
-    height: 32px !important;
-    padding: 2px 12px !important;
-    font-size: 11.5px !important;
-    border-radius: 8px !important;
+div[class*="st-key-mob_task_"] div[data-testid="stButton"] > button,
+div[class*="st-key-mob_open_sbc_"] div[data-testid="stButton"] > button {
+    min-height: 28px !important;
+    height: 28px !important;
+    padding: 0px 14px !important;
+    font-size: 11px !important;
+    line-height: 1 !important;
+    border-radius: 999px !important;
+    width: auto !important;
     margin-bottom: 6px !important;
 }
 
