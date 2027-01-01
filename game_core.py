@@ -12,8 +12,16 @@ SB_HEADERS = {
     "apikey": SUPABASE_KEY,
     "Authorization": "Bearer " + SUPABASE_KEY,
     "Content-Type": "application/json",
-    "Prefer": "resolution=merge-duplicates,return=representation",
+    "Prefer": "return=minimal",
 }
+
+SB_UPSERT_HEADERS = {
+    "apikey": SUPABASE_KEY,
+    "Authorization": "Bearer " + SUPABASE_KEY,
+    "Content-Type": "application/json",
+    "Prefer": "resolution=merge-duplicates,return=minimal",
+}
+
 
 # --- 2. SHARED GAME CONSTANTS ---
 PRICE_LIMITS = {
@@ -204,63 +212,45 @@ def sb_select(table, filter_col=None, filter_val=None):
     url = f"{SUPABASE_URL}/rest/v1/{table}?select=*"
     if filter_col and filter_val is not None:
         url += f"&{filter_col}=eq.{filter_val}"
-    res = requests.get(url, headers=SB_HEADERS, timeout=10)
-    return res.json() if res.status_code == 200 else []
+    try:
+        res = requests.get(url, headers=SB_HEADERS, timeout=20)
+        return res.json() if res.status_code == 200 else []
+    except Exception:
+        return []
 
 def sb_insert(table, row_dict):
     sb_select.clear()
-    return requests.post(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, json=row_dict, timeout=10)
+    try:
+        return requests.post(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, json=row_dict, timeout=20)
+    except Exception:
+        return None
 
-def sb_upsert(table, row_dict):
-    sb_select.clear()
-    conflict_col = "username" if "username" in row_dict else ("id" if "id" in row_dict else "")
-    url = f"{SUPABASE_URL}/rest/v1/{table}" + (f"?on_conflict={conflict_col}" if conflict_col else "")
-    return requests.post(url, headers=SB_HEADERS, json=row_dict, timeout=10)
+def sb_upsert(table, payload):
+    url = f"{SUPABASE_URL}/rest/v1/{table}"
+    if table == "players_save":
+        url += "?on_conflict=username"
+    try:
+        res = requests.post(url, headers=SB_UPSERT_HEADERS, json=payload, timeout=20)
+        sb_select.clear()
+        return res
+    except Exception:
+        return None
 
 def sb_update(table, filter_col, filter_val, update_dict):
     sb_select.clear()
     url = f"{SUPABASE_URL}/rest/v1/{table}?{filter_col}=eq.{filter_val}"
-    return requests.patch(url, headers=SB_HEADERS, json=update_dict, timeout=10)
+    try:
+        return requests.patch(url, headers=SB_HEADERS, json=update_dict, timeout=20)
+    except Exception:
+        return None
 
 def sb_delete(table, filter_col, filter_val):
     sb_select.clear()
     url = f"{SUPABASE_URL}/rest/v1/{table}?{filter_col}=eq.{filter_val}"
-    return requests.delete(url, headers=SB_HEADERS, timeout=10)
-
-# --- 4. CLUB INBOX HELPERS ---
-def push_inbox_alert(target_user, category, title, body):
-    if target_user:
-        sb_insert("Inbox", {
-            "username": target_user,
-            "category": category,
-            "title": title,
-            "body": body,
-            "is_read": False,
-        })
-
-def get_user_inbox(username):
-    if not username:
-        return []
-    rows = sb_select("Inbox", "username", username) or []
-    cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=10)
-    active = []
-    for m in rows:
-        raw_ts = str(m.get("created_at", ""))
-        expired = False
-        if raw_ts:
-            try:
-                msg_dt = _dt.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-                if msg_dt.tzinfo is None:
-                    msg_dt = msg_dt.replace(tzinfo=_dt.timezone.utc)
-                expired = msg_dt < cutoff
-            except Exception:
-                pass
-        if expired and m.get("id") is not None:
-            sb_delete("Inbox", "id", m["id"])
-        else:
-            active.append(m)
-    active.sort(key=lambda x: x.get("id", 0), reverse=True)
-    return active
+    try:
+        return requests.delete(url, headers=SB_HEADERS, timeout=20)
+    except Exception:
+        return None
 
 # --- 5. PROFILE LOAD & SAVE ---
 def load_user_profile(username):
@@ -300,13 +290,25 @@ def load_user_profile(username):
     st.session_state.last_free_pack = c_json.get("last_free_pack", "")
     st.session_state.claimed_missions = c_json.get("claimed_missions", [])
     st.session_state.claimed_sbcs = c_json.get("claimed_sbcs", [])
+    st.session_state.owned_skins = list(c_json.get("owned_skins", []))
+    st.session_state.last_free_pack_date = str(c_json.get("last_free_pack_date", ""))
+    st.session_state.last_daily_claim = str(c_json.get("last_daily_claim", ""))
+    st.session_state.daily_streak = int(c_json.get("daily_streak", 0))
+    st.session_state.daily_missions_date = str(c_json.get("daily_missions_date", ""))
+    st.session_state.claimed_daily_missions = list(c_json.get("claimed_daily_missions", []))
+    st.session_state.claimed_quests = list(c_json.get("claimed_quests", []))
+    st.session_state.last_mw_played_date = str(c_json.get("last_mw_played_date", ""))
+    st.session_state.last_h2h_played_date = str(c_json.get("last_h2h_played_date", ""))
+    st.session_state.last_pack_opened_date = str(c_json.get("last_pack_opened_date", ""))
+
     return True
+
 
 def save_user_profile():
     uname = st.session_state.get("username", "").strip()
     if not uname:
         return
-    coins_val = int(st.session_state.get("coins", st.session_state.get("scouting_points", 0)))
+    coins_val = int(st.session_state.get("scouting_points", st.session_state.get("coins", 0)))
     st.session_state.coins = coins_val
     st.session_state.scouting_points = coins_val
 
@@ -328,13 +330,39 @@ def save_user_profile():
         "submitted_squad_mw": st.session_state.get("submitted_squad_mw"),
         "weekend_league": st.session_state.get("weekend_league", {}),
         "league_pts": st.session_state.get("league_pts", 0),
-        "last_daily_claim": st.session_state.get("last_daily_claim", ""),
-        "daily_streak": st.session_state.get("daily_streak", 0),
+        "daily_streak": int(st.session_state.get("daily_streak", 0)),
         "last_free_pack": st.session_state.get("last_free_pack", ""),
         "claimed_missions": st.session_state.get("claimed_missions", []),
         "claimed_sbcs": st.session_state.get("claimed_sbcs", []),
+        "owned_skins": list(st.session_state.get("owned_skins", [])),
+        "last_free_pack_date": str(st.session_state.get("last_free_pack_date", "")),
+        "last_daily_claim": str(st.session_state.get("last_daily_claim", "")),
+        "daily_missions_date": str(st.session_state.get("daily_missions_date", "")),
+        "claimed_daily_missions": list(st.session_state.get("claimed_daily_missions", [])),
+        "claimed_quests": list(st.session_state.get("claimed_quests", [])),
+        "last_mw_played_date": str(st.session_state.get("last_mw_played_date", "")),
+        "last_h2h_played_date": str(st.session_state.get("last_h2h_played_date", "")),
+        "last_pack_opened_date": str(st.session_state.get("last_pack_opened_date", "")),
     }
-    sb_upsert("players_save", {"username": uname, "coins": coins_val, "cards_json": payload})
+
+    existing = sb_select("players_save", "username", uname)
+    if existing:
+        res = sb_update("players_save", "username", uname, {
+            "coins": coins_val,
+            "cards_json": payload,
+        })
+    else:
+        res = sb_insert("players_save", {
+            "username": uname,
+            "coins": coins_val,
+            "cards_json": payload,
+        })
+
+    if res is None:
+        st.toast("⚠️ Slow network — save queued locally.", icon="⏳")
+    elif res.status_code not in (200, 201, 204):
+        st.error(f"Database Save Error ({res.status_code}): {res.text}")
+    sb_select.clear()
 
 
 API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"
@@ -590,23 +618,44 @@ def build_mobile_schedule():
 
 MOBILE_SCHEDULE = build_mobile_schedule()
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def get_mw_kickoff_times(mw_num):
-    """Returns a list of UTC datetime kickoffs for the given Matchweek (ESPN live + schedule fallback)."""
+    """Returns a list of UTC datetime kickoffs for the given Matchweek (including UTC day-before buffer)."""
     mw_games = MOBILE_SCHEDULE.get(int(mw_num), [])
     if not mw_games:
         return []
 
-    dates_needed = sorted({g["date"].replace("-", "") for g in mw_games if g.get("date")})
+    raw_dates = sorted({g["date"][:10] for g in mw_games if g.get("date")})
+    date_set = {d.replace("-", "") for d in raw_dates}
+    if raw_dates:
+        try:
+            prev_day = (_dt.date.fromisoformat(raw_dates[0]) - _dt.timedelta(days=1)).strftime("%Y%m%d")
+            date_set.add(prev_day)
+        except ValueError:
+            pass
+
+    mw_pairs = {(g["home"], g["away"]) for g in mw_games}
     host = "site.api." + "espn.com"
     url_base = f"https://{host}/apis/site/v2/sports/soccer/eng.1/scoreboard"
     kickoffs = []
 
-    for d_str in dates_needed:
+    for d_str in sorted(date_set):
         try:
             res = requests.get(f"{url_base}?dates={d_str}", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
             if res.status_code == 200:
                 for ev in res.json().get("events", []):
+                    comps = ev.get("competitions", [])
+                    if not comps:
+                        continue
+                    competitors = comps[0].get("competitors", [])
+                    home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+                    away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+                    if home_c and away_c:
+                        h_t = normalize_club_name(home_c.get("team", {}).get("displayName", ""))
+                        a_t = normalize_club_name(away_c.get("team", {}).get("displayName", ""))
+                        if (h_t, a_t) not in mw_pairs:
+                            continue
+
                     raw_dt = ev.get("date", "")
                     if raw_dt:
                         dt = _dt.datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
@@ -628,35 +677,17 @@ def get_mw_kickoff_times(mw_num):
 
     return sorted(kickoffs)
 
+
 def get_current_active_mw(scored_mw=0):
-    """Returns the current or upcoming Matchweek (1..38), advancing immediately once scored."""
-    logged_rows = sb_select("match_results") or []
-    logged_by_mw = {}
-    for r in logged_rows:
-        m = int(r.get("mw", 0))
-        logged_by_mw[m] = logged_by_mw.get(m, 0) + 1
-
-    today_str = _dt.date.today().isoformat()
-
-    for mw in range(1, 39):
+    """Returns the current active Matchweek (1..38), never skipping an unfinished or unscored MW."""
+    for mw in range(17, 39):
         if int(scored_mw) >= mw:
             continue
-
-        games = MOBILE_SCHEDULE.get(mw, [])
-        if not games:
-            continue
-
-        is_done = (logged_by_mw.get(mw, 0) >= len(games))
-        if is_done:
-            if mw >= 17:
-                return mw
-            continue
-
-        last_date = max(str(g.get("date", ""))[:10] for g in games)
-        if last_date >= today_str:
+        if MOBILE_SCHEDULE.get(mw):
             return mw
 
-    return min(38, max(18, int(scored_mw) + 1))
+    return min(38, max(19, int(scored_mw) + 1))
+
 
 
 
@@ -667,6 +698,66 @@ def get_mw_completion_status(mw_num):
     logged_rows = sb_select("match_results") or []
     logged_count = sum(1 for r in logged_rows if int(r.get("mw", 0)) == mw_int)
     return logged_count, total_games, (logged_count >= total_games)
+
+import unicodedata
+
+def _norm_player_key(txt):
+    s = str(txt).strip().lower().replace("ß", "ss").replace("ı", "i").replace("ø", "o")
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
+@st.cache_data(ttl=120, show_spinner=False)
+def get_player_last_5_scores(player_name, club_name="", pos="MID"):
+    """Returns a list of up to 5 recent match dicts: [{'mw': 18, 'opp': 'ARS', 'pts': 62.5, 'dnp': False}, ...]"""
+    all_rows = sb_select("match_results") or []
+    all_rows.sort(key=lambda r: int(r.get("mw", 0)), reverse=True)
+
+    target_norm = _norm_player_key(player_name)
+    t_parts = target_norm.replace(".", "").split()
+    t_last = t_parts[-1] if t_parts else target_norm
+    t_init = t_parts[0][0] if len(t_parts) > 1 and t_parts[0] else ""
+    club_low = str(club_name).split(" (")[0].strip().lower()
+
+    history = []
+    for r in all_rows:
+        mw_num = int(r.get("mw", 0))
+        h_team = str(r.get("home_team", ""))
+        a_team = str(r.get("away_team", ""))
+        p_stats = r.get("player_stats") or {}
+
+        matched_st = None
+        for pname, st_data in p_stats.items():
+            k_norm = _norm_player_key(pname)
+            if k_norm == target_norm:
+                matched_st = st_data
+                break
+            k_parts = k_norm.replace(".", "").split()
+            k_last = k_parts[-1] if k_parts else k_norm
+            k_init = k_parts[0][0] if len(k_parts) > 1 and k_parts[0] else ""
+            if t_last == k_last and (not t_init or not k_init or t_init == k_init):
+                matched_st = st_data
+                break
+
+        # Check if this player's club played in this fixture (so DNPs show up as 0.0 / DNP too)
+        club_played = club_low and (club_low in h_team.lower() or club_low in a_team.lower())
+
+        if matched_st is not None:
+            opp_name = a_team if club_low in h_team.lower() else h_team
+            mins = int(matched_st.get("mins", 0))
+            is_home = club_low in h_team.lower()
+            gc = int(r.get("away_goals" if is_home else "home_goals", 0))
+            pts = 0.0 if mins <= 0 else round(float(
+                matched_st.get("pts") or calculate_sorare_points(pos, matched_st, clean_sheet=(gc == 0), goals_conceded=gc)
+            ), 1)
+            history.append({"mw": mw_num, "opp": opp_name[:3].upper(), "pts": pts, "dnp": (mins <= 0)})
+        elif club_played:
+            opp_name = a_team if club_low in h_team.lower() else h_team
+            history.append({"mw": mw_num, "opp": opp_name[:3].upper(), "pts": 0.0, "dnp": True})
+
+        if len(history) >= 5:
+            break
+
+    return list(reversed(history))
+
 
 
 API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"

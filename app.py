@@ -11,6 +11,8 @@ import base64
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFilter
 
+
+
 import json
 import streamlit as st
 
@@ -29,6 +31,8 @@ from game_core import (
     get_current_active_mw,
     get_current_active_mw,
     get_mw_completion_status,
+    get_mw_completion_status,
+    get_player_last_5_scores,
 )
 
 
@@ -332,19 +336,38 @@ def render_collectible_card(card, locked=False, showcase=False, clickable_uid=No
         img_h = "155px" if compact else "205px"
     name_size = "13px" if compact else "16px"
     stat_size = "11px" if compact else "13px"
-    
+
+    SKIN_OVERRIDES = {
+        "Neon Pitch": ("linear-gradient(135deg, #00FF85 0%, #059669 50%, #00FF85 100%)", "#00FF85", "rgba(0,255,133,0.55)", "radial-gradient(circle at 50% 20%, rgba(0,255,133,0.28), transparent 70%)"),
+        "Cyber Void": ("linear-gradient(135deg, #38BDF8 0%, #A855F7 50%, #EC4899 100%)", "#38BDF8", "rgba(168,85,247,0.65)", "radial-gradient(circle at 50% 20%, rgba(168,85,247,0.34), transparent 70%)"),
+        "24K Gold Leaf": ("linear-gradient(135deg, #FDE047 0%, #D97706 50%, #FEF08A 100%)", "#FBBF24", "rgba(251,191,36,0.70)", "radial-gradient(circle at 50% 20%, rgba(251,191,36,0.34), transparent 70%)"),
+        "Inferno Lava": ("linear-gradient(135deg, #EF4444 0%, #F97316 50%, #FACC15 100%)", "#F97316", "rgba(239,68,68,0.75)", "radial-gradient(circle at 50% 20%, rgba(239,68,68,0.38), transparent 70%)"),
+    }
+    eq_skin = card.get("skin", "")
+    skin_pad = "3px"
+    skin_shadow = "0 14px 32px rgba(0,0,0,0.85)"
+    skin_tint_html = ""
+    if eq_skin in SKIN_OVERRIDES:
+        rim_css, accent, s_glow, s_tint = SKIN_OVERRIDES[eq_skin]
+        skin_pad = "4.5px"
+        skin_shadow = f"0 0 26px {s_glow}, 0 14px 32px rgba(0,0,0,0.9)"
+        skin_tint_html = f'<div style="position:absolute; inset:0; background:{s_tint}; z-index:2; pointer-events:none;"></div>'
+
     html = (
         f'<div style="width:{card_w}; max-width:100%; margin:0 auto 14px auto; opacity:{opacity}; filter:{filter_css}; '
-        f'background:{rim_css}; padding:3px; border-radius:14px; box-shadow:0 14px 32px rgba(0,0,0,0.85);">'
+        f'background:{rim_css}; padding:{skin_pad}; border-radius:14px; box-shadow:{skin_shadow};">'
         f'<div style="position:relative; height:{card_h}; background:#09090b; border-radius:12px; '
         f'color:#ffffff; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between;">'
         f'<img src="{bg_art_src}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:1; pointer-events:none;">'
+        f'{skin_tint_html}'
         f'<div style="position:relative; z-index:3; display:flex; justify-content:space-between; align-items:flex-start; padding:10px 12px 0 12px;">'
         f'<div style="text-align:center; line-height:1.05; text-shadow:0 2px 6px rgba(0,0,0,0.95);">'
         f'<div style="font-size:{"15px" if compact else "19px"}; font-weight:900; color:{accent};">Lv.{card["level"]}</div>'
         f'<div style="font-size:{"10px" if compact else "11px"}; font-weight:900; letter-spacing:0.6px; border-top:1px solid {accent}88; padding-top:2px; margin-top:2px;">{card["pos"]}</div>'
         f'</div>'
         f'<div>{right_badge}</div>'
+        f'</div>'
+        f'<div style="position:relative; z-index:2; flex:1; display:flex; justify-content:center; align-items:center; margin-top:-4px; margin-bottom:-4px;">'
         f'</div>'
         f'<div style="position:relative; z-index:2; flex:1; display:flex; justify-content:center; align-items:center; margin-top:-4px; margin-bottom:-4px;">'
         f'<img src="{cutout_src}" style="width:{img_w}; height:{img_h}; object-fit:contain; object-position:bottom center; filter:drop-shadow(0 8px 16px rgba(0,0,0,0.85)); -webkit-mask-image:linear-gradient(to bottom, black 78%, transparent 100%); mask-image:linear-gradient(to bottom, black 78%, transparent 100%);" />'
@@ -368,15 +391,41 @@ def render_collectible_card(card, locked=False, showcase=False, clickable_uid=No
     )
 
     if clickable_uid:
-        u_param = st.session_state.get("username", "")
-        v_param = card.get("variant", "Common")
-        c_param = card.get("club", "")
+        card_h_px = "256px" if compact else "336px"
+        v_key = card.get("variant", "Common")
+        btn_key = f"insp_{clickable_uid}_{v_key}_{'c' if compact else 'f'}"
         html = (
-            '<style>.card-click-wrap{text-decoration:none;color:inherit;display:block;cursor:pointer;transition:transform 0.2s ease;}.card-click-wrap:hover{transform:scale(1.03);}</style>'
-            f'<a class="card-click-wrap" href="?user={u_param}&inspect_uid={clickable_uid}&inspect_var={v_param}&inspect_club={c_param}" target="_self">'
-            f'{html}</a>'
+            '<style>'
+            '.card-click-wrap{transition:transform 0.2s ease;}'
+            '.element-container:has(.card-click-wrap):hover .card-click-wrap,'
+            'div[data-testid="stElementContainer"]:has(.card-click-wrap):hover .card-click-wrap{transform:scale(1.03);}'
+            'div[class*="st-key-insp_"]{margin-top:-' + card_h_px + ' !important; margin-bottom:14px !important; position:relative; z-index:20;}'
+            'div[class*="st-key-insp_"] button{height:' + card_h_px + ' !important; min-height:' + card_h_px + ' !important; width:' + card_w + ' !important; max-width:100% !important; margin:0 auto !important; display:block !important; opacity:0 !important; cursor:pointer !important; border:none !important; background:transparent !important;}'
+            '</style>'
+            f'<div class="card-click-wrap">{html}</div>'
         )
-    st.markdown(html, unsafe_allow_html=True)
+        st.markdown(html, unsafe_allow_html=True)
+        if st.button(" ", key=btn_key):
+            owned_list = st.session_state.get("owned_cards", [])
+            owned_match = next(
+                (
+                    c for c in owned_list
+                    if str(c.get("uid")) == str(clickable_uid)
+                    or (
+                        c.get("name", "").strip().lower() == card.get("name", "").strip().lower()
+                        and c.get("variant", "Common") == v_key
+                    )
+                ),
+                None,
+            )
+            if owned_match:
+                show_card_details_modal(owned_match, is_owned=True)
+            else:
+                show_card_details_modal(dict(card), is_owned=False)
+    else:
+        st.markdown(html, unsafe_allow_html=True)
+
+
     
 API_KEY = "aa720f8f031ef5c4e7332f980d1a316b"
 
@@ -435,6 +484,7 @@ def push_inbox_alert(target_user, category, title, body):
         "is_read": False,
     })
 
+@st.cache_data(ttl=60, show_spinner=False)
 def get_user_inbox(username):
     """Fetch user's inbox, auto-delete messages older than 10 days, and return active messages."""
     if not username:
@@ -490,33 +540,6 @@ GLOBAL_GAME_UPDATES = [
         "created_at": "2026-12-24",
     },
 ]
-
-def save_user_profile():
-    uname = st.session_state.get("username", "").strip()
-    if not uname:
-        return
-    payload_dict = {
-        "club_name": st.session_state.get("club_name", "Arsenal"),
-        "club_id": st.session_state.get("club_id", 42),
-        "owned_cards": st.session_state.get("owned_cards", []),
-        "locked_stars": st.session_state.get("locked_stars", []),
-        "matchweek": st.session_state.get("matchweek", 1),
-        "scored_mw": st.session_state.get("scored_mw", 0),
-        "total_pts": st.session_state.get("total_pts", 0),
-        "last_mw_score": st.session_state.get("last_mw_score", 0),
-        "last_mw_lineup": st.session_state.get("last_mw_lineup", []),
-        "pitch_lineup": st.session_state.get("pitch_lineup", []),
-        "pitch_captain": st.session_state.get("pitch_captain", ""),
-        "active_chip": st.session_state.get("active_chip", "None"),
-        "submitted_squad_mw": st.session_state.get("submitted_squad_mw"),
-        "next_opponent": list(st.session_state.get("next_opponent", ("Chelsea", 49))),
-        "chips": st.session_state.get("chips", {"Iron Curtain": True, "Double XP": True, "All-Out Attack": True}),
-    }
-    sb_upsert("players_save", {
-        "username": uname,
-        "coins": int(st.session_state.get("scouting_points", 0)),
-        "cards_json": payload_dict,
-    })
 
 
 CLUBS = {
@@ -1194,10 +1217,11 @@ def claim_free_loan_pack():
 
 if "game_started" not in st.session_state:
     # 1. AUTO-LOGIN: Only runs if ?user= is in the URL AND you didn't just click Log Out!
-    saved_user = st.query_params.get("user", "").strip()
-    if saved_user and not st.session_state.get("just_logged_out", False):
-        if load_user_profile(saved_user) and st.session_state.get("owned_cards"):
-            st.session_state.game_started = True
+        saved_user = st.query_params.get("user", "").strip()
+        if saved_user and not st.session_state.get("just_logged_out", False):
+            sb_select.clear()
+            if load_user_profile(saved_user) and st.session_state.get("owned_cards"):
+                st.session_state.game_started = True
 
             if st.query_params.get("inspect_uid"):
                 st.session_state.active_nav = "🃏 MY COLLECTION"
@@ -1217,53 +1241,29 @@ if "game_started" not in st.session_state:
                 saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != st.session_state.club_id])
             st.session_state.next_opponent = saved_opp
             st.rerun()
-    
-
-            pl_ids = set(CLUBS.values())
-            saved_opp = tuple(saved["next_opponent"])
-            if saved_opp[1] not in pl_ids:
-                saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != saved["club_id"]])
-            st.session_state.next_opponent = saved_opp
-
-            st.session_state.chips = saved["chips"]
-            st.rerun()
 
     # 2. SINGLE LOGIN SCREEN (Shown on first visit or right after Log Out)
-    st.title("⚽ Tako's Fantasy Football")
-    st.write("Enter your **Manager Username** to load a saved career or start a brand-new club!")
-    mgr_name = st.text_input("Manager Username (case-sensitive):").strip()
-    chosen_club_name = st.selectbox("Choose Club (for New Managers):", list(CLUBS.keys()))
+        st.title("⚽ Tako's Fantasy Football")
+        st.write("Enter your **Manager Username** to load a saved career or start a brand-new club!")
+        mgr_name = st.text_input("Manager Username (case-sensitive):").strip()
+        chosen_club_name = st.selectbox("Choose Club (for New Managers):", list(CLUBS.keys()))
 
-    if st.button("🚀 Enter Clubhouse", type="primary"):
-        if not mgr_name:
-            st.error("⚠️ Please type a Manager Username first!")
-            st.stop()
+        if st.button("🚀 Enter Clubhouse", type="primary"):
+            if not mgr_name:
+                st.error("⚠️ Please type a Manager Username first!")
+                st.stop()
 
         st.session_state.just_logged_out = False
         st.query_params["user"] = mgr_name
-        existing_rows = sb_select("players_save", "username", mgr_name)
+        sb_select.clear()
 
-        if existing_rows and "owned_cards" in existing_rows[0].get("cards_json", {}):
-            row = existing_rows[0]
-            saved = row["cards_json"]
+        if load_user_profile(mgr_name) and st.session_state.get("owned_cards"):
             st.session_state.game_started = True
-            st.session_state.username = mgr_name
-            st.session_state.scouting_points = row["coins"]
-            st.session_state.club_name = saved["club_name"]
-            st.session_state.club_id = saved["club_id"]
-            st.session_state.owned_cards = saved["owned_cards"]
-            st.session_state.locked_stars = saved["locked_stars"]
-            st.session_state.matchweek = saved["matchweek"]
-            st.session_state.total_pts = saved["total_pts"]
-            st.session_state.last_mw_score = saved.get("last_mw_score", 0)
-            
             pl_ids = set(CLUBS.values())
-            saved_opp = tuple(saved["next_opponent"])
+            saved_opp = tuple(st.session_state.get("next_opponent", ("Chelsea", 49)))
             if saved_opp[1] not in pl_ids:
-                saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != saved["club_id"]])
+                saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != st.session_state.club_id])
             st.session_state.next_opponent = saved_opp
-
-            st.session_state.chips = saved["chips"]
             st.toast("Welcome back, " + mgr_name + "!", icon="👋")
             st.rerun()
         else:
@@ -1273,6 +1273,7 @@ if "game_started" not in st.session_state:
             if not all_players:
                 st.error("⚠️ Could not load squad. Check your API_KEY!")
                 st.stop()
+
 
             starter_cards = [p for p in all_players if p["variant"] == "Common" and p["pos"] != "GK"]
             locked_stars = [p for p in all_players if p not in starter_cards]
@@ -1320,7 +1321,7 @@ if "game_started" not in st.session_state:
             st.session_state.chips = {"Iron Curtain": True, "Double XP": True, "All-Out Attack": True}
             save_user_profile()
             st.rerun()
-    st.stop()
+        st.stop()
 
 live_mw = get_current_active_mw()
 if int(st.session_state.get("matchweek", 1)) != live_mw:
@@ -1336,6 +1337,15 @@ if int(st.session_state.get("matchweek", 1)) != live_mw:
     st.session_state.matchweek = live_mw
     st.session_state.submitted_squad_mw = None
     save_user_profile()
+
+if not st.session_state.get("mw_synced_once"):
+    live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
+    if int(st.session_state.get("matchweek", 1)) != live_mw:
+        st.session_state.matchweek = live_mw
+        st.session_state.submitted_squad_mw = None
+        save_user_profile()
+    st.session_state["mw_synced_once"] = True
+
 
 hud_html = (
     '<div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; margin-bottom:20px;">'
@@ -1430,9 +1440,12 @@ nav_options = [
     "📈 TRANSFER MARKET",
     "🧩 SBCs",
     "⚔️ HEAD-TO-HEAD",
-    "📅 SCHEDULE"
-    
+    "🏆 LEADERBOARD",
+    "👤 PROFILES",
+    "📅 SCHEDULE",
 ]
+
+
 
 
 
@@ -1711,6 +1724,50 @@ def open_pack_experience_modal():
                 st.rerun()
         with c2:
             can_afford = coins >= cost
+            if pack["key"] == "skin_pack":
+                    skin_pool = [
+                        ("Neon Pitch", "Common", 50, "#00FF85", "linear-gradient(135deg, #00FF85, #059669)"),
+                        ("Cyber Void", "Rare", 30, "#38BDF8", "linear-gradient(135deg, #38BDF8, #A855F7, #EC4899)"),
+                        ("24K Gold Leaf", "Epic", 15, "#FBBF24", "linear-gradient(135deg, #FDE047, #D97706)"),
+                        ("Inferno Lava", "Legendary", 5, "#F97316", "linear-gradient(135deg, #EF4444, #F97316, #FACC15)"),
+                    ]
+                    _, _, s_weights, _, _ = zip(*skin_pool)
+                    picked_idx = random.choices(range(len(skin_pool)), weights=s_weights, k=1)[0]
+                    won_skin, won_tier, _, s_accent, s_border = skin_pool[picked_idx]
+
+                    st.session_state.scouting_points = coins - cost
+                    owned_skins = list(st.session_state.get("owned_skins", []))
+                    owned_skins.append(won_skin)
+                    st.session_state["owned_skins"] = owned_skins
+                    st.session_state["last_pack_opened_date"] = datetime.date.today().isoformat()
+
+                    # Build a cosmetic skin reveal card for the 3D Foil Unseal stage
+                    sample_p = st.session_state.owned_cards[0] if st.session_state.get("owned_cards") else {}
+                    skin_reveal_card = {
+                        "name": won_skin,
+                        "pos": "SKIN",
+                        "club": f"{won_tier} Cosmetic Border",
+                        "level": 1,
+                        "variant": won_tier,
+                        "is_skin_item": True,
+                        "skin_accent": s_accent,
+                        "skin_border": s_border,
+                        "photo": sample_p.get("photo", ""),
+                        "team_id": sample_p.get("team_id", 42),
+                    }
+
+                    st.session_state["opened_pack_cards"] = [skin_reveal_card]
+                    st.session_state["pack_stage"] = "interactive_open"
+                    save_user_profile()
+                    push_inbox_alert(
+                        st.session_state.get("username", ""),
+                        "SKIN",
+                        f"Card Skin Unlocked: {won_skin}",
+                        f"Unlocked {won_skin} ({won_tier}). Equip it on any card in My Collection!",
+                    )
+                    st.rerun()
+
+
             if st.button(
                 f"ACQUIRE ({cost} PTS)" if can_afford else "INSUFFICIENT PTS",
                 key="pk_modal_confirm",
@@ -1756,23 +1813,45 @@ def open_pack_experience_modal():
         cards_payload = []
         for c in cards:
             var = c.get("variant", "Common")
-            style_cfg = CARD_STYLES.get(var, CARD_STYLES["Common"])
-            cards_payload.append({
-                "name": c.get("name", "Player"),
-                "pos": c.get("pos", "MID"),
-                "club": c.get("club", "").split(" (")[0],
-                "level": c.get("level", 1),
-                "variant": var,
-                "serial": c.get("serial", ""),
-                "flat_pts": style_cfg.get("flat_pts", 0),
-                "accent": style_cfg.get("accent", "#CBD5E1"),
-                "border": style_cfg.get("border", "#94A3B8"),
-                "glow": style_cfg.get("glow", "rgba(148,163,184,0.35)"),
-                "is_elite": var in ("Epic", "TOTW", "UCL", "TOTS", "UNIQUE"),
-                "photo": c.get("photo", ""),
-                "bg": generate_card_bg_b64(var),
-                "crest": f"https://api-sports.io{c.get('team_id', 42)}.png",
-            })
+            if c.get("is_skin_item"):
+                s_acc = c.get("skin_accent", "#F472B6")
+                s_brd = c.get("skin_border", "linear-gradient(135deg, #38BDF8, #A855F7)")
+                cards_payload.append({
+                    "name": c.get("name", "Card Skin"),
+                    "pos": "SKIN",
+                    "club": c.get("club", "Cosmetic Border"),
+                    "level": 1,
+                    "variant": var,
+                    "serial": "",
+                    "flat_pts": 0,
+                    "footer_label": "COSMETIC CARD SKIN",
+                    "accent": s_acc,
+                    "border": s_brd,
+                    "glow": f"{s_acc}99",
+                    "is_elite": var in ("Epic", "Legendary"),
+                    "photo": c.get("photo", ""),
+                    "bg": generate_card_bg_b64("UCL" if var in ("Epic", "Legendary") else "Rare"),
+                    "crest": "",
+                })
+            else:
+                style_cfg = CARD_STYLES.get(var, CARD_STYLES["Common"])
+                cards_payload.append({
+                    "name": c.get("name", "Player"),
+                    "pos": c.get("pos", "MID"),
+                    "club": c.get("club", "").split(" (")[0],
+                    "level": c.get("level", 1),
+                    "variant": var,
+                    "serial": c.get("serial", ""),
+                    "flat_pts": style_cfg.get("flat_pts", 0),
+                    "footer_label": f"+{style_cfg.get('flat_pts', 0)} MATCHDAY BONUS",
+                    "accent": style_cfg.get("accent", "#CBD5E1"),
+                    "border": style_cfg.get("border", "#94A3B8"),
+                    "glow": style_cfg.get("glow", "rgba(148,163,184,0.35)"),
+                    "is_elite": var in ("Epic", "TOTW", "UCL", "TOTS", "UNIQUE"),
+                    "photo": c.get("photo", ""),
+                    "bg": generate_card_bg_b64(var),
+                    "crest": f"https://api-sports.io{c.get('team_id', 42)}.png",
+                })
 
         payload_json = json.dumps(cards_payload)
         pack_grad = pack.get("grad", "linear-gradient(155deg, #1E3A8A, #0F172A)")
@@ -2036,7 +2115,7 @@ def open_pack_experience_modal():
                                             <span style="font-size:9.5px;font-weight:600;color:#CBD5E1;opacity:0.85;">${{c.club}}</span>
                                         </div>
                                         <div style="border-top:1px solid rgba(255,255,255,0.15);padding-top:4px;font-size:10px;color:${{c.accent}};font-weight:800;">
-                                            +${{c.flat_pts}} MATCHDAY BONUS
+                                            ${{c.footer_label}}
                                         </div>
                                     </div>
                                 </div>
@@ -2087,12 +2166,10 @@ def open_pack_experience_modal():
 
 
 
-@st.dialog("🔍 Player Card Details", width="small")
+@st.dialog("🔍 Player Card Details", width="large")
 def show_card_details_modal(card, is_owned=True):
     target, forgive, style = get_card_stats(card)
-    left_col, right_col = st.columns([1, 1.25])
-
-
+    left_col, right_col = st.columns([1, 1.55], gap="large")
 
     with left_col:
         render_collectible_card(card, locked=False, showcase=True)
@@ -2101,44 +2178,130 @@ def show_card_details_modal(card, is_owned=True):
         st.markdown(f"## {card['name']}")
         st.caption(f"**{card['club'].split(' (')[0]}** • Position: **{card['pos']}** • Squad #{card.get('num', '-')}")
 
-        st.divider()
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Edition", card["variant"].upper())
-        m2.metric("Level", f"Lv.{card['level']} / 5")
-        m3.metric("Target", f"{target} pts")
+        st.markdown(
+            f"""
+            <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:10px; margin:12px 0;">
+                <div style="background:#131823; border:1px solid rgba(255,255,255,0.12); border-radius:10px; padding:10px 12px;">
+                    <div style="font-size:11px; color:#94A3B8; font-weight:700;">EDITION</div>
+                    <div style="font-size:20px; font-weight:900; color:#F8FAFC; margin-top:2px;">{card['variant'].upper()}</div>
+                </div>
+                <div style="background:#131823; border:1px solid rgba(255,255,255,0.12); border-radius:10px; padding:10px 12px;">
+                    <div style="font-size:11px; color:#94A3B8; font-weight:700;">LEVEL</div>
+                    <div style="font-size:20px; font-weight:900; color:#38BDF8; margin-top:2px;">Lv.{card['level']} / 15</div>
+                </div>
+                <div style="background:#131823; border:1px solid rgba(255,255,255,0.12); border-radius:10px; padding:10px 12px;">
+                    <div style="font-size:11px; color:#94A3B8; font-weight:700;">TARGET</div>
+                    <div style="font-size:20px; font-weight:900; color:#00FF85; margin-top:2px;">{target} pts</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
         if card.get("serial"):
             st.success(f"💎 **Serialized Edition:** `#{card['serial']}`")
 
         st.write(f"**⚡ Special Trait:** {style.get('perk', 'Standard Base Card')}")
         st.write(f"**🔥 Survival Streak:** `{card.get('survival_streak', 0)}` matchweek(s)")
-
         st.progress(min(1.0, card.get("xp", 0) / 100), text=f"Level XP Progress: {card.get('xp', 0)} / 100 XP")
+
+            # --- LAST 5 GAMES FORM STRIP ---
+        last_5 = get_player_last_5_scores(card.get("name", ""), card.get("club", ""), card.get("pos", "MID"))
+        st.markdown("<div style='font-size:11px; font-weight:800; color:#94A3B8; letter-spacing:1px; margin:10px 0 6px 0;'>LAST 5 GAMES FORM (BASE MATCH PTS)</div>", unsafe_allow_html=True)
+
+        if not last_5:
+            st.caption("No logged match data yet for this player.")
+        else:
+            pills_html = '<div style="display:grid; grid-template-columns: repeat(5, 1fr); gap:8px; margin-bottom:8px;">'
+            for g in last_5:
+                if g["dnp"]:
+                    p_col, p_bg, score_lbl = "#64748B", "#0F131C", "DNP"
+                elif g["pts"] >= target:
+                    p_col, p_bg, score_lbl = "#00FF85", "rgba(0,255,133,0.12)", f"{g['pts']:.1f}"
+                elif g["pts"] >= 35.0:
+                    p_col, p_bg, score_lbl = "#FACC15", "rgba(250,204,21,0.10)", f"{g['pts']:.1f}"
+                else:
+                    p_col, p_bg, score_lbl = "#F87171", "rgba(248,113,113,0.10)", f"{g['pts']:.1f}"
+
+                pills_html += (
+                    f'<div style="background:{p_bg}; border:1px solid {p_col}; border-radius:8px; padding:7px 4px; text-align:center;">'
+                    f'<div style="font-size:9px; font-weight:800; color:#94A3B8;">MW{g["mw"]} &bull; {g["opp"]}</div>'
+                    f'<div style="font-size:15px; font-weight:900; color:{p_col}; margin-top:2px;">{score_lbl}</div>'
+                    f'</div>'
+                )
+            pills_html += "</div>"
+            st.markdown(pills_html, unsafe_allow_html=True)
+
 
         st.divider()
         if not is_owned:
             st.warning("🔒 **Locked Edition** — Pull this exact edition in the Scout Store or craft it in SBCs to train it!")
         else:
-            # 1. TRAIN BUTTON
-            if card["level"] < 5:
-                if st.button("⬆️ Train +50 XP (50 🪙)", key="modal_train_" + card["uid"], type="primary", use_container_width=True):
+                         # 1. EQUIP CARD SKIN (1 Copy per Player)
+            owned_all = st.session_state.get("owned_cards", [])
+            unlocked_skins = list(st.session_state.get("owned_skins", []))
+
+            # Ensure any skin currently equipped on owned cards is always counted in unlocked_skins
+            equipped_counts = {}
+            for oc in owned_all:
+                s_eq = oc.get("skin", "")
+                if s_eq:
+                    equipped_counts[s_eq] = equipped_counts.get(s_eq, 0) + 1
+            for s_eq, cnt in equipped_counts.items():
+                while unlocked_skins.count(s_eq) < cnt:
+                    unlocked_skins.append(s_eq)
+            st.session_state["owned_skins"] = unlocked_skins
+
+            curr_skin = card.get("skin", "")
+            available_choices = ["None"]
+            for s_name in sorted(set(unlocked_skins)):
+                total_copies = unlocked_skins.count(s_name)
+                used_by_others = sum(
+                    1 for oc in owned_all
+                    if oc.get("skin") == s_name and str(oc.get("uid")) != str(card.get("uid"))
+                )
+                if total_copies > used_by_others:
+                    available_choices.append(s_name)
+
+            if curr_skin and curr_skin not in available_choices:
+                available_choices.append(curr_skin)
+
+            default_idx = available_choices.index(curr_skin) if curr_skin in available_choices else 0
+            picked_skin = st.selectbox(
+                f"🎨 Equip Card Skin ({len(unlocked_skins)} Owned • 1 Copy/Player)",
+                options=available_choices,
+                index=default_idx,
+                key=f"modal_skin_{card['uid']}",
+            )
+            new_skin_val = "" if picked_skin == "None" else picked_skin
+            if new_skin_val != curr_skin:
+                card["skin"] = new_skin_val
+                for oc in owned_all:
+                    if str(oc.get("uid")) == str(card.get("uid")):
+                        oc["skin"] = new_skin_val
+                st.session_state["owned_skins"] = unlocked_skins
+                save_user_profile()
+                st.toast(f"Equipped {picked_skin} on {card['name']}!" if new_skin_val else f"Unequipped skin — now available for another card!")
+                st.rerun()
+
+
+                        # 2. TRAIN BUTTON
+            if card["level"] < 15:
+                if st.button("⬆️ Train +15 XP (50 🪙)", key="modal_train_" + card["uid"], type="primary", use_container_width=True):
                     if st.session_state.scouting_points >= 50:
                         st.session_state.scouting_points -= 50
-                        card["xp"] += 50
-                        if card["xp"] >= 100:
+                        card["xp"] = int(card.get("xp", 0)) + 15
+                        if card["xp"] >= 100 and card["level"] < 15:
                             card["xp"] -= 100
                             card["level"] += 1
                         save_user_profile()
-                        st.session_state["modal_card_uid"] = card["uid"]
-                        st.session_state["modal_card_var"] = card["variant"]
-                        st.session_state["modal_card_club"] = card.get("club", "")
                         st.rerun()
                     else:
                         st.error("Need 50 Scout Coins to train!")
             else:
-                st.info("⭐ **MAX LEVEL REACHED (Lv.5)**")
+                st.info("⭐ **MAX LEVEL REACHED (Lv.15)**")
 
-            # 2. QUICK SELL BUTTON (Below Train)
+            # 3. QUICK SELL BUTTON
             qs_values = {
                 "Common": 15,
                 "Uncommon": 35,
@@ -2150,18 +2313,26 @@ def show_card_details_modal(card, is_owned=True):
                 "UNIQUE": 600,
             }
             qs_coins = qs_values.get(card.get("variant", "Common"), 15) + (card.get("level", 1) - 1) * 20
-            in_lineup = card.get("uid") in set(st.session_state.get("pitch_lineup", []))
+            in_lineup = str(card.get("uid")) in {str(u) for u in st.session_state.get("pitch_lineup", [])}
 
             if in_lineup:
-                st.caption("🛡️ Remove this player from your active lineup before quick-selling.")
+                st.button(
+                    "🛡️ In Starting 5-a-Side (Remove to Quick Sell)",
+                    key="modal_qs_locked_" + str(card["uid"]),
+                    disabled=True,
+                    use_container_width=True,
+                )
             else:
-                 if st.button(f"💰 Quick Sell (+{qs_coins} 🪙)", key="modal_qs_" + card["uid"], use_container_width=True):
+                if st.button(f"💰 Quick Sell (+{qs_coins} 🪙)", key="modal_qs_" + str(card["uid"]), use_container_width=True):
                     st.session_state.owned_cards = [
-                        c for c in st.session_state.owned_cards if c.get("uid") != card.get("uid")
+                        c for c in st.session_state.owned_cards if str(c.get("uid")) != str(card.get("uid"))
                     ]
-                    st.session_state.scouting_points = st.session_state.get("scouting_points", 0) + qs_coins
+                    st.session_state.scouting_points = int(st.session_state.get("scouting_points", 0)) + qs_coins
                     save_user_profile()
+                    st.toast(f"Quick-sold {card['name']} for +{qs_coins} Coins!")
                     st.rerun()
+
+
 
 if active_nav:
     st.session_state.active_nav = active_nav
@@ -2368,12 +2539,15 @@ if current_tab == "🏠 MAIN":
             key="claim_daily_btn",
             use_container_width=True,
         ):
-            st.session_state.scouting_points = int(st.session_state.get("scouting_points", 0)) + daily_coins
+            new_bal = int(st.session_state.get("scouting_points", 0)) + daily_coins
+            st.session_state.scouting_points = new_bal
+            st.session_state.coins = new_bal
             st.session_state["last_daily_claim"] = today_str
             st.session_state["daily_streak"] = streak + 1
             save_user_profile()
             st.toast(f"Claimed +{daily_coins} Daily Coins!")
             st.rerun()
+
 
     # Right: Daily Missions & Career Missions Tabs
     with col_quests:
@@ -2457,6 +2631,196 @@ if current_tab == "🏠 MAIN":
                         save_user_profile()
                         st.toast(f"Career Mission Complete! +{q['reward']} Coins")
                         st.rerun()
+
+if current_tab == "🏆 LEADERBOARD":
+    st.subheader("🏆 GLOBAL SEASON SCORE LEADERBOARD")
+    st.caption("Live standings across all registered managers ranked by total Season Points.")
+
+    all_rows = sb_select("players_save") or []
+    standings = []
+
+    for r in all_rows:
+        uname = str(r.get("username", "")).strip()
+        if not uname:
+            continue
+        c_json = r.get("cards_json") or {}
+        if isinstance(c_json, str):
+            try:
+                c_json = json.loads(c_json)
+            except Exception:
+                c_json = {}
+
+        club = str(c_json.get("club_name", "Arsenal")).split(" (")[0]
+        season_pts = round(float(c_json.get("total_pts", 0.0)), 1)
+        last_mw = round(float(c_json.get("last_mw_score", 0.0)), 1)
+        l_pts = int(c_json.get("league_pts", 0))
+        (div_name, _, div_color), _ = get_league_info(l_pts)
+
+        standings.append({
+            "username": uname,
+            "club": club,
+            "season_pts": season_pts,
+            "last_mw": last_mw,
+            "div_name": div_name,
+            "div_color": div_color,
+        })
+
+    standings.sort(key=lambda x: (x["season_pts"], x["last_mw"]), reverse=True)
+
+    if not standings:
+        st.info("No managers on the leaderboard yet. Complete a Matchweek to claim #1!")
+    else:
+        my_user = st.session_state.get("username", "")
+
+        # --- TOP 3 PODIUM CARDS ---
+        podium_count = min(3, len(standings))
+        pod_cols = st.columns(podium_count, gap="medium")
+        medals = [("🥇 #1", "#FBBF24"), ("🥈 #2", "#CBD5E1"), ("🥉 #3", "#D97706")]
+
+        for idx in range(podium_count):
+            mgr = standings[idx]
+            medal_txt, border_c = medals[idx]
+            crest_b64 = get_club_crest_b64(find_club_id(mgr["club"]))
+            crest_tag = f'<img src="{crest_b64}" style="width:28px; height:28px; object-fit:contain; margin:6px auto; display:block;">' if crest_b64 else ""
+            is_me = (mgr["username"] == my_user)
+            you_tag = " (YOU)" if is_me else ""
+
+            podium_html = (
+                f'<div style="background:linear-gradient(165deg, #161C28 0%, #0B0E14 100%); '
+                f'border:2px solid {border_c}; border-radius:14px; padding:16px 12px; '
+                f'text-align:center; box-shadow:0 8px 24px rgba(0,0,0,0.65);">'
+                f'<div style="font-size:13px; font-weight:900; color:{border_c}; letter-spacing:1px;">{medal_txt}{you_tag}</div>'
+                f'{crest_tag}'
+                f'<div style="font-size:17px; font-weight:900; color:#FFFFFF; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@{mgr["username"]}</div>'
+                f'<div style="font-size:11px; color:#94A3B8; font-weight:700;">{mgr["club"]} &bull; <span style="color:{mgr["div_color"]};">{mgr["div_name"]}</span></div>'
+                f'<div style="font-size:28px; font-weight:900; color:#00FF85; margin:8px 0 2px 0;">{mgr["season_pts"]:,.1f}</div>'
+                f'<div style="font-size:10px; color:#94A3B8; font-weight:800; letter-spacing:1px;">SEASON PTS (LAST MW: {mgr["last_mw"]:.1f})</div>'
+                f'</div>'
+            )
+            with pod_cols[idx]:
+                st.markdown(podium_html, unsafe_allow_html=True)
+
+        st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+
+            # --- FULL STANDINGS TABLE ---
+        for rank, mgr in enumerate(standings, start=1):
+            is_me = (mgr["username"] == my_user)
+            row_bg = "linear-gradient(90deg, rgba(0,255,133,0.14) 0%, #111620 100%)" if is_me else "#111620"
+            row_border = "#00FF85" if is_me else "rgba(255,255,255,0.10)"
+            crest_b64 = get_club_crest_b64(find_club_id(mgr["club"]))
+            crest_img = f'<img src="{crest_b64}" style="width:20px; height:20px; object-fit:contain;">' if crest_b64 else ""
+            star_tag = " ⭐" if is_me else ""
+            rank_color = "#00FF85" if is_me else "#94A3B8"
+
+            row_html = (
+                f'<div style="background:{row_bg}; border:1px solid {row_border}; border-radius:10px; '
+                f'padding:11px 16px; margin-bottom:7px; display:flex; justify-content:space-between; align-items:center;">'
+                f'<div style="display:flex; align-items:center; gap:12px;">'
+                f'<span style="font-size:14px; font-weight:900; color:{rank_color}; width:32px;">#{rank}</span>'
+                f'{crest_img}'
+                f'<div>'
+                f'<span style="font-size:14px; font-weight:900; color:#FFFFFF;">@{mgr["username"]}{star_tag}</span>'
+                f'<span style="font-size:11px; color:#94A3B8; margin-left:8px;">{mgr["club"]} &bull; <span style="color:{mgr["div_color"]};">{mgr["div_name"]}</span></span>'
+                f'</div>'
+                f'</div>'
+                f'<div style="text-align:right;">'
+                f'<span style="font-size:16px; font-weight:900; color:#FBBF24;">🏆 {mgr["season_pts"]:,.1f} pts</span>'
+                f'<span style="font-size:11px; color:#94A3B8; margin-left:10px;">(Last MW: {mgr["last_mw"]:.1f})</span>'
+                f'</div>'
+                f'</div>'
+            )
+            st.markdown(row_html, unsafe_allow_html=True)
+
+
+
+if current_tab == "👤 PROFILES":
+    st.subheader("👤 PUBLIC MANAGER PROFILES")
+    st.caption("Inspect rival managers, compare Season Scores, and view their top 5 showcase cards.")
+
+    all_profiles = sb_select("players_save") or []
+    usernames = sorted([str(r.get("username", "")) for r in all_profiles if r.get("username")])
+
+    if not usernames:
+        st.info("No manager profiles found yet.")
+    else:
+        my_u = st.session_state.get("username", usernames[0])
+        default_u_idx = usernames.index(my_u) if my_u in usernames else 0
+
+        p_col1, p_col2 = st.columns([2, 1])
+        with p_col1:
+            search_mgr = st.text_input("🔍 Search Manager Username", placeholder="Type a manager name...", key="prof_search").strip().lower()
+            filtered_users = [u for u in usernames if search_mgr in u.lower()] or usernames
+            picked_user = st.selectbox(
+                "Select Manager Profile",
+                options=filtered_users,
+                index=filtered_users.index(my_u) if my_u in filtered_users else 0,
+                key="prof_pick_sel",
+            )
+
+        prof_row = next((r for r in all_profiles if str(r.get("username")) == picked_user), {})
+        c_json = prof_row.get("cards_json") or {}
+        if isinstance(c_json, str):
+            try:
+                c_json = json.loads(c_json)
+            except Exception:
+                c_json = {}
+
+        p_club = str(c_json.get("club_name", "Arsenal")).split(" (")[0]
+        p_crest = get_club_crest_b64(find_club_id(p_club))
+        p_crest_img = f'<img src="{p_crest}" style="width:42px; height:42px; object-fit:contain;">' if p_crest else "🛡️"
+        p_pts = float(c_json.get("total_pts", 0.0))
+        p_lpts = int(c_json.get("league_pts", 0))
+        (tier_name, _, tier_color), _ = get_league_info(p_lpts)
+        p_cards = c_json.get("owned_cards", [])
+
+        # Manager Profile Header Card
+        st.markdown(
+            f"""
+            <div style="background:linear-gradient(135deg, #141923 0%, #0B0E14 100%);
+                        border:1px solid {tier_color}; border-radius:14px; padding:18px 22px;
+                        margin:10px 0 18px 0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                <div style="display:flex; align-items:center; gap:14px;">
+                    {p_crest_img}
+                    <div>
+                        <div style="font-size:22px; font-weight:900; color:#FFFFFF;">@{picked_user}</div>
+                        <div style="font-size:12px; color:#94A3B8; font-weight:700;">
+                            Club: <span style="color:#E2E8F0;">{p_club}</span> &bull;
+                            Division: <span style="color:{tier_color};">{tier_name} ({p_lpts} pts)</span>
+                        </div>
+                    </div>
+                </div>
+                <div style="display:flex; gap:18px; text-align:right;">
+                    <div>
+                        <div style="font-size:10px; color:#94A3B8; font-weight:800;">SEASON SCORE</div>
+                        <div style="font-size:20px; font-weight:900; color:#FBBF24;">🏆 {p_pts:.1f}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px; color:#94A3B8; font-weight:800;">CLUB SQUAD</div>
+                        <div style="font-size:20px; font-weight:900; color:#38BDF8;">🃏 {len(p_cards)}</div>
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Rank & Showcase Top 5 Best Cards (Rarity + Level)
+        rarity_rank = {"Common": 1, "Uncommon": 2, "Rare": 3, "Epic": 4, "TOTW": 5, "UCL": 6, "TOTS": 7, "UNIQUE": 8}
+        best_cards = sorted(
+            p_cards,
+            key=lambda c: (rarity_rank.get(c.get("variant", "Common"), 1), int(c.get("level", 1)), int(c.get("xp", 0))),
+            reverse=True,
+        )[:5]
+
+        st.markdown("#### 🌟 Top 5 Showcase Cards")
+        if not best_cards:
+            st.info("This manager hasn't scouted any cards yet.")
+        else:
+            showcase_cols = st.columns(5, gap="small")
+            for idx, sc in enumerate(best_cards):
+                with showcase_cols[idx]:
+                    render_collectible_card(sc, locked=False, clickable_uid=sc.get("uid"), compact=True)
+
 
 if current_tab in ("🗓️ Schedule", "📅 SCHEDULE"):
     st.subheader("📅 SEASON SCHEDULE")
@@ -3034,179 +3398,80 @@ def render_tactics_pitch_tab():
             key="btn_kickoff_mw_locked",
             disabled=True,
             use_container_width=True,
+
         )
-    else:
-        if st.button("⚽ KICK OFF MATCHWEEK & CALCULATE 5-PLAYER STATS", key="btn_kickoff_mw_stats", use_container_width=True):
+    def normalize_name_str(txt):
+        s = str(txt).strip().lower().replace("ß", "ss").replace("ı", "i").replace("ø", "o")
+        return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
 
-            sb_select.clear()
-            all_match_rows = sb_select("match_results") or []
-            mw_rows = [r for r in all_match_rows if int(r.get("mw", 0)) == cur_mw]
-            if not mw_rows and match_mode == "Official Real Match Feed":
-                mw_rows = [r for r in all_match_rows if int(r.get("mw", 0)) == 17]
+    def match_player_stat(card_name, f_map):
+        c_clean = normalize_name_str(card_name)
+        norm_map = {normalize_name_str(k): val for k, val in f_map.items()}
+        if c_clean in norm_map:
+            return norm_map[c_clean]
+        parts = c_clean.replace(".", "").split()
+        last = parts[-1] if parts else c_clean
+        first_init = parts[0][0] if len(parts) > 1 and parts[0] else ""
+        for k, val in norm_map.items():
+            k_parts = k.replace(".", "").split()
+            k_last = k_parts[-1] if k_parts else k
+            k_init = k_parts[0][0] if len(k_parts) > 1 and k_parts[0] else ""
+            if last == k_last and (not first_init or not k_init or first_init == k_init):
+                return val
+        return None
 
-            feed_map = {}
-            for r in mw_rows:
-                for pname, st_data in (r.get("player_stats") or {}).items():
-                    feed_map[pname.lower()] = (st_data, r)
+    cur_mw = int(st.session_state.get("matchweek", 18))
+    already_scored_this_mw = (int(st.session_state.get("scored_mw", 0)) == cur_mw)
+    logged_cnt, total_cnt, is_mw_complete = get_mw_completion_status(cur_mw)
 
-            def match_player_stat(card_name, f_map):
-                c_clean = card_name.strip().lower()
-                if c_clean in f_map:
-                    return f_map[c_clean]
-                parts = c_clean.replace(".", "").split()
-                last = parts[-1] if parts else c_clean
-                first_init = parts[0][0] if len(parts) > 1 and parts[0] else ""
-                for k, val in f_map.items():
-                    k_parts = k.replace(".", "").split()
-                    k_last = k_parts[-1] if k_parts else k
-                    k_init = k_parts[0][0] if len(k_parts) > 1 and k_parts[0] else ""
-                    if last == k_last and (not first_init or not k_init or first_init == k_init):
-                        return val
-                return None
 
-            player_reports = []
-            total_squad_pts = 0.0
 
-            for idx, card in enumerate(active_cards):
-                is_cap = card["uid"] == st.session_state.pitch_captain
-                var = card.get("variant", "Common")
-                pos = card.get("pos", "MID")
-                lvl = int(card.get("level", 1))
-                base_tgt = int(card.get("base_target", BASE_TARGETS.get(var, 45)))
-                target = max(25, base_tgt - (lvl - 1)) + (6 if is_cap else 0)
-                edition_bonus = {
-                    "Common": 0, "Uncommon": 2, "Rare": 4, "Epic": 6,
-                    "TOTW": 7, "UCL": 8, "TOTS": 9, "UNIQUE": 11,
-                }.get(var, 0) + (lvl - 1)
+    # Persistent Mobile Post-Match Report + Advance Button
+    report = st.session_state.get("last_report")
+    if report:
+        banner_html = (
+            f'<div style="background:linear-gradient(135deg, #161B24 0%, #0D1016 100%); '
+            f'border:2px solid #00FF85; border-radius:12px; padding:14px; margin:12px 0; text-align:center;">'
+            f'<div style="font-size:10px; font-weight:800; color:#94A3B8; letter-spacing:1px;">FULL-TIME MATCHWEEK {report.get("mw", cur_mw)}</div>'
+            f'<div style="font-size:22px; font-weight:900; color:#FFFFFF; margin:4px 0;">TOTAL: <span style="color:#00FF85;">{report["total_pts"]:.1f} PTS</span></div>'
+            f'<div style="font-size:13px; font-weight:800; color:#FACC15;">+🪙 {report["coins_earned"]} Coins &amp; +10 XP</div>'
+            f'</div>'
+        )
+        st.markdown(banner_html, unsafe_allow_html=True)
 
-                matched_entry = match_player_stat(card["name"], feed_map)
+        for p in report.get("players", []):
+            st_col = "#00FF85" if p["hit_target"] else "#F87171"
+            st_txt = f"✅ BEAT ({p['target']})" if p["hit_target"] else f"❌ MISSED ({p['target']})"
+            cap_tag = " 👑" if p["is_cap"] else ""
+            row_card = (
+                f'<div style="background:#121620; border:1px solid {st_col}; border-radius:10px; '
+                f'padding:10px 12px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">'
+                f'<div>'
+                f'<div style="font-size:13px; font-weight:900; color:#FFFFFF;">{p["name"]}{cap_tag} <span style="font-size:10px; color:#94A3B8;">({p["pos"]})</span></div>'
+                f'<div style="font-size:11px; color:#CBD5E1;">Base: <b>{p["raw_pts"]:.1f}</b> | Bonus: <b>+{p["bonus"]:.0f}</b> | G:{p["goals"]} A:{p["assists"]}</div>'
+                f'</div>'
+                f'<div style="text-align:right;">'
+                f'<div style="font-size:20px; font-weight:900; color:{st_col};">{p["pts"]:.1f}</div>'
+                f'<div style="font-size:9px; font-weight:800; color:{st_col};">{st_txt}</div>'
+                f'</div>'
+                f'</div>'
+            )
+            st.markdown(row_card, unsafe_allow_html=True)
 
-                if matched_entry is not None:
-                    st_data, match_row = matched_entry
-                    mins_played = int(st_data.get("mins", 0))
-                    goals = int(st_data.get("goals", 0))
-                    assists = int(st_data.get("assists", 0))
-                    is_home = card.get("club", "").lower() in str(match_row.get("home_team", "")).lower()
-                    gc = int(match_row.get("away_goals" if is_home else "home_goals", 0))
-                    raw_pts = 0.0 if mins_played <= 0 else float(
-                        st_data.get("pts") or calculate_sorare_points(pos, st_data, clean_sheet=(gc == 0), goals_conceded=gc)
-                    )
-                else:
-                    goals, assists, raw_pts = 0, 0, 0.0
+        if st.button("➡️ SAVE SCORE & ADVANCE TO MAIN", key="mob_btn_advance_main", type="primary", use_container_width=True):
+            if not st.session_state.get(f"adv_committed_mw_{cur_mw}", False):
+                st.session_state.total_pts = round(float(st.session_state.get("total_pts", 0)) + float(report.get("total_pts", 0)), 1)
+                st.session_state[f"adv_committed_mw_{cur_mw}"] = True
 
-                chip_bonus = 0.0
-                if chip_choice == "All-Out Attack (+4 FWD/MID)" and pos in ("FWD", "MID"):
-                    chip_bonus = 4.0
-                elif chip_choice == "Park the Bus (+5 GK/DEF)" and pos in ("GK", "DEF"):
-                    chip_bonus = 5.0
-
-                if raw_pts <= 0:
-                    subtotal = 0.0
-                else:
-                    subtotal = raw_pts + edition_bonus + chip_bonus
-
-                mult = 2.5 if (is_cap and chip_choice == "Triple Captain (2.5x)") else (2.0 if is_cap else 1.0)
-                final_pts = round(subtotal * mult, 1)
-                hit_target = final_pts >= target
-
-                card["xp"] = int(card.get("xp", 0)) + 25
-                if card["xp"] >= 100:
-                    card["level"] = lvl + 1
-                    card["xp"] -= 100
-
-                total_squad_pts = round(total_squad_pts + final_pts, 1)
-                player_reports.append({
-                    "name": card["name"],
-                    "pos": pos,
-                    "variant": var,
-                    "is_cap": is_cap,
-                    "goals": goals,
-                    "assists": assists,
-                    "raw_pts": raw_pts,
-                    "bonus": 0 if raw_pts <= 0 else (edition_bonus + chip_bonus),
-                    "target": target,
-                    "hit_target": hit_target,
-                    "pts": final_pts,
-                })
-
-            coins_earned = min(45, max(25, int(total_squad_pts // 4)))
-            st.session_state.scouting_points = int(st.session_state.get("scouting_points", 0)) + coins_earned
             st.session_state["scored_mw"] = cur_mw
-            st.session_state["last_mw_score"] = total_squad_pts
-            st.session_state["last_mw_lineup"] = [
-                {"name": r["name"], "pos": r["pos"], "pts": r["pts"]} for r in player_reports
-            ]
-            st.session_state["last_report"] = {
-                "mw": cur_mw,
-                "mode": match_mode,
-                "chip": chip_choice,
-                "total_pts": total_squad_pts,
-                "coins_earned": coins_earned,
-                "players": player_reports,
-            }
+            st.session_state.matchweek = get_current_active_mw(cur_mw)
+            st.session_state.submitted_squad_mw = None
+            st.session_state.active_chip = "None"
+            st.session_state.pop("last_report", None)
+            st.session_state.active_nav = "🏠 MAIN"
             save_user_profile()
             st.rerun()
 
-    # 6. Persistent Post-Match 5-Player Results & Stats Breakdown
-    report = st.session_state.get("last_report")
-    if report:
-        st.markdown(
-            f"""
-            <div style="background:linear-gradient(135deg, #161B24 0%, #0D1016 100%);
-                        border:2px solid #00FF85; border-radius:12px; padding:16px 20px;
-                        margin:16px 0 12px 0; display:flex; justify-content:space-between; align-items:center;">
-                <div>
-                    <div style="font-size:11px; font-weight:800; letter-spacing:1.2px; color:#94A3B8;">
-                        FULL-TIME MATCHWEEK REPORT • {report['mode'].upper()}
-                    </div>
-                    <div style="font-size:24px; font-weight:900; color:#FFFFFF; margin-top:2px;">
-                        TOTAL SQUAD SCORE: <span style="color:#00FF85;">{report['total_pts']:.1f} PTS</span>
-                    </div>
-                </div>
-                <div style="text-align:right;">
-                    <div style="font-size:11px; color:#94A3B8; text-transform:uppercase;">MATCH REWARD</div>
-                    <div style="font-size:18px; font-weight:900; color:#FACC15;">
-                        +🪙 {report['coins_earned']} Coins &amp; +25 XP
-                    </div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        stat_cols = st.columns(5, gap="small")
-        for idx, p in enumerate(report.get("players", [])):
-            with stat_cols[idx % 5]:
-                status_color = "#00FF85" if p["hit_target"] else "#F87171"
-                status_txt = f"✅ BEAT TGT ({p['target']})" if p["hit_target"] else f"❌ MISSED TGT ({p['target']})"
-                cap_tag = " 👑" if p["is_cap"] else ""
-                st.markdown(
-                    f"""
-                    <div style="background:linear-gradient(180deg, #1A1F2B 0%, #10131A 100%);
-                                border:1px solid {status_color}; border-radius:10px; padding:12px 10px;
-                                text-align:center; box-shadow:0 4px 14px rgba(0,0,0,0.6);">
-                        <div style="font-size:10px; font-weight:800; color:#94A3B8; letter-spacing:0.8px;">
-                            {p['pos']} • {p['variant']}
-                        </div>
-                        <div style="font-size:13px; font-weight:900; color:#FFFFFF; margin:3px 0;
-                                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                            {p['name']}{cap_tag}
-                        </div>
-                        <div style="font-size:28px; font-weight:900; color:{status_color}; line-height:1.1; margin:6px 0;">
-                            {p['pts']:.1f}
-                        </div>
-                        <div style="font-size:11px; color:#CBD5E1; border-top:1px solid rgba(255,255,255,0.12);
-                                    padding-top:6px; margin-top:4px;">
-                            Base: <b>{p['raw_pts']:.1f}</b> | Bonus: <b>+{p['bonus']:.0f}</b><br>
-                            Goals: <b>{p['goals']}</b> | Assists: <b>{p['assists']}</b>
-                        </div>
-                        <div style="font-size:10px; font-weight:900; color:{status_color}; margin-top:6px;">
-                            {status_txt}
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
 
         st.write("")
         if st.button("➡️ SAVE SCORE & ADVANCE TO MAIN", key="btn_advance_to_main", type="primary", use_container_width=True):
@@ -3283,9 +3548,21 @@ if current_tab == "🛒 SCOUT STORE":
                 "tier": "STARTER",
                 "cost": 0,
                 "cards_count": 1,
-                "desc": "Free Common Player scout pack.",
+                "desc": "Free Common Player scout pack (1x per day).",
                 "grad": "linear-gradient(155deg, #334155 0%, #0F172A 58%, #475569 100%)",
                 "accent": "#CBD5E1",
+            },
+        ],
+        "Card Skins": [
+            {
+                "key": "skin_pack",
+                "name": "FOIL & SKIN PACK",
+                "tier": "COSMETIC",
+                "cost": 250,
+                "cards_count": 1,
+                "desc": "Unlock 1 custom border skin (Neon Pitch, Cyber Void, 24K Gold Leaf, or Inferno Lava) to equip on a player.",
+                "grad": "linear-gradient(155deg, #312E81 0%, #090D16 50%, #DB2777 100%)",
+                "accent": "#F472B6",
             },
         ],
     }
@@ -3296,15 +3573,15 @@ if current_tab == "🛒 SCOUT STORE":
         st.session_state.pop("pending_pack", None)
         st.session_state.pop("pack_stage", None)
 
-    if "store_cat" not in st.session_state:
+    if "store_cat" not in st.session_state or st.session_state.store_cat not in STORE_PACKS:
         st.session_state.store_cat = "Featured"
 
     st.markdown(
         """
         <style>
         .pro-pack-box {
-            width: 265px;
-            max-width: 100%;
+            width: 100%;
+            max-width: 265px;
             height: 330px;
             margin: 0 auto 12px auto;
             border: 1px solid rgba(203, 213, 225, 0.22);
@@ -3317,21 +3594,15 @@ if current_tab == "🛒 SCOUT STORE":
             text-align: center;
             box-shadow: 0 14px 32px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.12);
         }
-
-         /* Slightly Smaller, Balanced Green Pill Pack Button */
         div[class*="st-key-open_pk_"] {
-            width: 225px !important;
+            width: 100% !important;
             max-width: 225px !important;
-            margin: 10px auto 0 auto !important;
+            margin: 8px auto 0 auto !important;
             display: flex !important;
             justify-content: center !important;
         }
-        div[class*="st-key-open_pk_"] div[data-testid="stButton"],
         div[class*="st-key-open_pk_"] button {
-            width: 225px !important;
-            max-width: 100% !important;
-        }
-        div[class*="st-key-open_pk_"] button {
+            width: 100% !important;
             background: linear-gradient(180deg, #00E676 0%, #00B85C 100%) !important;
             border: 1px solid #69F0AE !important;
             border-radius: 999px !important;
@@ -3342,25 +3613,12 @@ if current_tab == "🛒 SCOUT STORE":
             text-transform: uppercase !important;
             height: 44px !important;
             min-height: 44px !important;
-            padding: 0 20px !important;
-            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.75), 0 0 16px rgba(0, 230, 118, 0.25) !important;
-            transition: transform 0.18s ease, box-shadow 0.18s ease !important;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.75) !important;
         }
         div[class*="st-key-open_pk_"] button p {
-            font-size: 13.5px !important;
-            font-weight: 800 !important;
             color: #05110A !important;
+            font-weight: 800 !important;
             margin: 0 !important;
-        }
-        div[class*="st-key-open_pk_"] button:hover {
-            background: linear-gradient(180deg, #1AFF8C 0%, #00D66B 100%) !important;
-            border-color: #B9F6CA !important;
-            transform: translateY(-2px) !important;
-            box-shadow: 0 12px 26px rgba(0, 0, 0, 0.85), 0 0 22px rgba(0, 255, 133, 0.4) !important;
-        }
-        }
-        div[class*="st-key-open_pk_"] button:active {
-            transform: translateY(0px) !important;
         }
         </style>
         """,
@@ -3372,25 +3630,18 @@ if current_tab == "🛒 SCOUT STORE":
     with side_col:
         st.markdown("<div style='font-size:10px; font-weight:800; color:#94A3B8; letter-spacing:1.6px; margin-bottom:8px;'>CATEGORIES</div>", unsafe_allow_html=True)
         for cat in STORE_PACKS.keys():
-            is_active = st.session_state.store_cat == cat
-            if st.button(
-                f"{'▸ ' if is_active else ''}{cat}",
-                key=f"store_cat_{cat}",
-                use_container_width=True,
-            ):
+            is_active = (st.session_state.store_cat == cat)
+            if st.button(f"{'▸ ' if is_active else ''}{cat}", key=f"store_cat_{cat}", use_container_width=True):
                 st.session_state.store_cat = cat
                 st.session_state.pop("pending_pack", None)
                 st.session_state.pop("pack_stage", None)
                 st.rerun()
 
         st.markdown(
-            f"""
-            <div style="margin-top:16px; background:#0F1218; border:1px solid rgba(203,213,225,0.2);
-                        border-radius:10px; padding:12px; text-align:center;">
-                <div style="font-size:10px; color:#94A3B8; letter-spacing:1.2px; text-transform:uppercase;">Balance</div>
-                <div style="font-size:18px; font-weight:800; color:#F8FAFC; margin-top:2px;">{st.session_state.get('scouting_points', 0)} <span style="font-size:11px; color:#94A3B8; font-weight:600;">PTS</span></div>
-            </div>
-            """,
+            f'<div style="margin-top:16px; background:#0F1218; border:1px solid rgba(203,213,225,0.2); border-radius:10px; padding:12px; text-align:center;">'
+            f'<div style="font-size:10px; color:#94A3B8; letter-spacing:1.2px; text-transform:uppercase;">Balance</div>'
+            f'<div style="font-size:18px; font-weight:800; color:#F8FAFC; margin-top:2px;">{st.session_state.get("scouting_points", 0)} <span style="font-size:11px; color:#94A3B8; font-weight:600;">PTS</span></div>'
+            f'</div>',
             unsafe_allow_html=True,
         )
 
@@ -3399,58 +3650,46 @@ if current_tab == "🛒 SCOUT STORE":
         lead = active_packs[0]
 
         st.markdown(
-            f"""
-            <div style="margin-bottom:16px;">
-                <div style="font-size:20px; font-weight:800; color:#F8FAFC; letter-spacing:0.6px;">{lead['name']}</div>
-                <div style="font-size:12px; color:#94A3B8; margin-top:2px;">{lead['desc']}</div>
-            </div>
-            """,
+            f'<div style="margin-bottom:16px;">'
+            f'<div style="font-size:20px; font-weight:800; color:#F8FAFC; letter-spacing:0.6px;">{lead["name"]}</div>'
+            f'<div style="font-size:12px; color:#94A3B8; margin-top:2px;">{lead["desc"]}</div>'
+            f'</div>',
             unsafe_allow_html=True,
         )
 
-        pack_cols = st.columns(len(active_packs), gap="medium")
+        pack_cols = st.columns(3, gap="medium")
         for idx, p in enumerate(active_packs):
             with pack_cols[idx]:
-                card_label = "1 Player" if p["cards_count"] == 1 else f"{p['cards_count']} Players"
-                btn_text = "FREE" if p["cost"] == 0 else f"{p['cost']} COINS"
-                emblem = "👑" if p["key"] == "elite" else ("⚡" if p["key"] == "totw" else ("⚽" if p["key"] == "standard" else "🛡️"))
+                card_label = "1 Skin" if p["key"] == "skin_pack" else ("1 Player" if p["cards_count"] == 1 else f"{p['cards_count']} Players")
+                emblem = "👑" if p["key"] == "elite" else ("⚡" if p["key"] == "totw" else ("🎨" if p["key"] == "skin_pack" else ("⚽" if p["key"] == "standard" else "🛡️")))
 
-                st.markdown(
-                    f"""
-                    <div class="pro-pack-box" style="background:{p['grad']};">
-                        <div style="font-size:9.5px; font-weight:700; letter-spacing:2.2px; color:#CBD5E1;
-                                    border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:10px; opacity:0.85;">
-                            {p['tier']}
-                        </div>
-                        <div style="margin:auto 0;">
-                            <div style="width:46px; height:46px; margin:0 auto 14px auto; border-radius:50%;
-                                        background:rgba(9,11,15,0.55); border:1px solid rgba(255,255,255,0.22);
-                                        display:flex; align-items:center; justify-content:center;
-                                        font-size:18px;">
-                                {emblem}
-                            </div>
-                            <div style="font-size:16px; font-weight:800; color:#FFFFFF; letter-spacing:0.8px; line-height:1.25;">
-                                {p['name']}
-                            </div>
-                            <div style="font-size:11.5px; font-weight:600; color:#CBD5E1; margin-top:8px; opacity:0.85;">
-                                {card_label}
-                            </div>
-                        </div>
-                        <div style="font-size:9px; font-weight:700; letter-spacing:2px; color:#94A3B8; opacity:0.7;">
-                            AUTHENTICATED
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+                pack_html = (
+                    f'<div class="pro-pack-box" style="background:{p["grad"]};">'
+                    f'<div style="font-size:9.5px; font-weight:700; letter-spacing:2.2px; color:#CBD5E1; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:10px; opacity:0.85;">{p["tier"]}</div>'
+                    f'<div style="margin:auto 0;">'
+                    f'<div style="width:46px; height:46px; margin:0 auto 14px auto; border-radius:50%; background:rgba(9,11,15,0.55); border:1px solid rgba(255,255,255,0.22); display:flex; align-items:center; justify-content:center; font-size:18px;">{emblem}</div>'
+                    f'<div style="font-size:16px; font-weight:800; color:#FFFFFF; letter-spacing:0.8px; line-height:1.25;">{p["name"]}</div>'
+                    f'<div style="font-size:11.5px; font-weight:600; color:#CBD5E1; margin-top:8px; opacity:0.85;">{card_label}</div>'
+                    f'</div>'
+                    f'<div style="font-size:9px; font-weight:700; letter-spacing:2px; color:#94A3B8; opacity:0.7;">AUTHENTICATED</div>'
+                    f'</div>'
                 )
+                st.markdown(pack_html, unsafe_allow_html=True)
 
-                if st.button(
-                    btn_text,
-                    key=f"open_pk_{st.session_state.store_cat}_{p['key']}",
-                ):
+                today_iso = _dt.date.today().isoformat()
+                free_claimed_today = (p["key"] == "free" and st.session_state.get("last_free_pack_date") == today_iso)
+                btn_text = "CLAIMED TODAY" if free_claimed_today else ("FREE (1x/DAY)" if p["cost"] == 0 else f"{p['cost']} COINS")
+
+                if st.button(btn_text, key=f"open_pk_{st.session_state.store_cat}_{p['key']}", disabled=free_claimed_today):
+                    if p["key"] == "free":
+                        st.session_state["last_free_pack_date"] = today_iso
                     st.session_state["pending_pack"] = p
                     st.session_state["pack_stage"] = "confirm"
                     st.rerun()
+
+    with main_col:
+        active_packs = STORE_PACKS[st.session_state.store_cat]
+        lead = active_packs[0]
 
 
 if current_tab == "📈 TRANSFER MARKET":

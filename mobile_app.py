@@ -8,14 +8,33 @@ import streamlit.components.v1 as components
 import random
 import math
 import json
+import unicodedata
 import datetime as _dt
 from game_core import (
-    PRICE_LIMITS, BASE_TARGETS,
-    sb_select, sb_insert, sb_upsert, sb_update, sb_delete,
-    push_inbox_alert, get_user_inbox,
-    load_user_profile, save_user_profile,
-    MOBILE_SCHEDULE, find_club_id, get_club_crest_b64,
-    CLUBS, fetch_club_squad, mint_special_card,
+    API_KEY,
+    CLUBS,
+    BASE_TARGETS,
+    PRICE_LIMITS,
+    UCL_CLUBS,
+    WEEKLY_TOTW,
+    TOTS_POOL,
+    UNIQUE_CLUB_STARS,
+    MOBILE_SCHEDULE,
+    sb_select,
+    sb_insert,
+    sb_update,
+    sb_delete,
+    sb_upsert,
+    fetch_club_squad,
+    mint_special_card,
+    load_user_profile,
+    save_user_profile,
+    calculate_sorare_points,
+    get_mw_kickoff_times,
+    get_current_active_mw,
+    get_mw_completion_status,
+    push_inbox_alert,
+    get_user_inbox,
 )
 
 st.set_page_config(
@@ -112,6 +131,13 @@ div[data-testid="stButton"] > button {
 url_user = st.query_params.get("user", "")
 if url_user and "username" not in st.session_state:
     load_user_profile(url_user)
+
+    live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
+if int(st.session_state.get("matchweek", 1)) != live_mw:
+    st.session_state.matchweek = live_mw
+    st.session_state.submitted_squad_mw = None
+    save_user_profile()
+
 
 if "username" not in st.session_state:
     st.markdown('<div class="mob-hud"><div><div class="mob-club">TAKO\'S FANTASY FC</div><div class="mob-sub">MOBILE COMPANION</div></div><div class="mob-coins">SIGN IN</div></div>', unsafe_allow_html=True)
@@ -331,7 +357,7 @@ inbox_lbl = f"📬 Inbox ({unread_cnt})" if unread_cnt else "📬 Inbox"
 
 tab = st.selectbox(
     "Screen",
-    ["🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market", "🧩 SBCs", "⚔️ H2H", "📅 Schedule", inbox_lbl],
+    ["🏠 Home", "⚽ Pitch", "🃏 My Cards", "🛒 Store", "📈 Market", "🧩 SBCs", "⚔️ H2H", "📅 Schedule", "🏆 LEADERBOARD", "👤 PROFILES", inbox_lbl],
     label_visibility="collapsed",
 )
 
@@ -447,6 +473,17 @@ elif tab == "⚽ Pitch":
 
 elif tab == "🛒 Store":
     coins = int(st.session_state.get("coins", 0))
+
+    SKIN_OVERRIDES = {
+    "Neon Pitch": ("linear-gradient(135deg, #00FF85 0%, #059669 50%, #00FF85 100%)", "#00FF85", "rgba(0,255,133,0.55)"),
+    "Cyber Void": ("linear-gradient(135deg, #38BDF8 0%, #A855F7 50%, #EC4899 100%)", "#38BDF8", "rgba(168,85,247,0.65)"),
+    "24K Gold Leaf": ("linear-gradient(135deg, #FDE047 0%, #D97706 50%, #FEF08A 100%)", "#FBBF24", "rgba(251,191,36,0.70)"),
+    "Inferno Lava": ("linear-gradient(135deg, #EF4444 0%, #F97316 50%, #FACC15 100%)", "#F97316", "rgba(239,68,68,0.75)"),
+}
+eq_skin = card.get("skin", "")
+if eq_skin in SKIN_OVERRIDES:
+    rim_css, accent, s_glow = SKIN_OVERRIDES[eq_skin]
+
 
     packs = [
         {"name": "CLUBHOUSE STARTER", "cost": 0, "count": 5, "pool": ["Common"]},
@@ -623,3 +660,99 @@ elif tab == inbox_lbl:
         st.info("Your Club Inbox is empty.")
     for m in inbox_rows:
         st.markdown(f'<div style="background:#0F1218;border:1px solid rgba(255,255,255,0.1);border-left:3px solid #00FF85;border-radius:10px;padding:10px 12px;margin-bottom:8px;"><div style="font-size:10px;color:#00FF85;font-weight:800;">{m.get("category","UPDATE")}</div><div style="font-size:13px;font-weight:900;color:#FFF;">{m.get("title","")}</div><div style="font-size:12px;color:#CBD5E1;">{m.get("body","")}</div></div>', unsafe_allow_html=True)
+
+if current_tab == "🏆 LEADERBOARD":
+    st.subheader("🏆 SEASON SCORE LEADERBOARD")
+    st.caption("Live standings across all registered managers ranked by total Season Points.")
+
+    all_rows = sb_select("players_save") or []
+    standings = []
+    for r in all_rows:
+        uname = str(r.get("username", "")).strip()
+        if not uname:
+            continue
+        c_json = r.get("cards_json") or {}
+        if isinstance(c_json, str):
+            try:
+                c_json = json.loads(c_json)
+            except Exception:
+                c_json = {}
+        club = str(c_json.get("club_name", "Arsenal")).split(" (")[0]
+        season_pts = round(float(c_json.get("total_pts", 0.0)), 1)
+        last_mw = round(float(c_json.get("last_mw_score", 0.0)), 1)
+        standings.append({"username": uname, "club": club, "season_pts": season_pts, "last_mw": last_mw})
+
+    standings.sort(key=lambda x: (x["season_pts"], x["last_mw"]), reverse=True)
+    my_user = st.session_state.get("username", "")
+
+    for rank, mgr in enumerate(standings, start=1):
+        is_me = (mgr["username"] == my_user)
+        medal = "🥇" if rank == 1 else ("🥈" if rank == 2 else ("🥉" if rank == 3 else f"#{rank}"))
+        border_c = "#00FF85" if is_me else ("#FBBF24" if rank == 1 else "rgba(255,255,255,0.12)")
+        bg_c = "linear-gradient(90deg, rgba(0,255,133,0.14) 0%, #111620 100%)" if is_me else "#111620"
+        you_tag = " ⭐" if is_me else ""
+
+        row_html = (
+            f'<div style="background:{bg_c}; border:1px solid {border_c}; border-radius:10px; '
+            f'padding:10px 12px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">'
+            f'<div>'
+            f'<div style="font-size:14px; font-weight:900; color:#FFFFFF;">{medal} @{mgr["username"]}{you_tag}</div>'
+            f'<div style="font-size:11px; color:#94A3B8;">{mgr["club"]} &bull; Last MW: {mgr["last_mw"]:.1f}</div>'
+            f'</div>'
+            f'<div style="font-size:16px; font-weight:900; color:#FBBF24;">🏆 {mgr["season_pts"]:,.1f}</div>'
+            f'</div>'
+        )
+        st.markdown(row_html, unsafe_allow_html=True)
+
+
+if current_tab == "👤 PROFILES":
+    st.subheader("👤 MANAGER PROFILES")
+    all_profiles = sb_select("players_save") or []
+    usernames = sorted([str(r.get("username", "")) for r in all_profiles if r.get("username")])
+
+    if usernames:
+        my_u = st.session_state.get("username", usernames[0])
+        picked_user = st.selectbox(
+            "Select Manager",
+            options=usernames,
+            index=usernames.index(my_u) if my_u in usernames else 0,
+            key="mob_prof_sel",
+        )
+        prof_row = next((r for r in all_profiles if str(r.get("username")) == picked_user), {})
+        c_json = prof_row.get("cards_json") or {}
+        if isinstance(c_json, str):
+            try:
+                c_json = json.loads(c_json)
+            except Exception:
+                c_json = {}
+
+        p_club = str(c_json.get("club_name", "Arsenal")).split(" (")[0]
+        p_pts = float(c_json.get("total_pts", 0.0))
+        p_cards = c_json.get("owned_cards", [])
+
+        hdr_html = (
+            f'<div style="background:#131823; border:1px solid #38BDF8; border-radius:12px; padding:12px 14px; margin-bottom:12px; '
+            f'display:flex; justify-content:space-between; align-items:center;">'
+            f'<div>'
+            f'<div style="font-size:17px; font-weight:900; color:#FFFFFF;">@{picked_user}</div>'
+            f'<div style="font-size:11px; color:#94A3B8;">{p_club} &bull; 🃏 {len(p_cards)} Cards</div>'
+            f'</div>'
+            f'<div style="font-size:18px; font-weight:900; color:#FBBF24;">🏆 {p_pts:,.1f}</div>'
+            f'</div>'
+        )
+        st.markdown(hdr_html, unsafe_allow_html=True)
+
+        rarity_rank = {"Common": 1, "Uncommon": 2, "Rare": 3, "Epic": 4, "TOTW": 5, "UCL": 6, "TOTS": 7, "UNIQUE": 8}
+        best_cards = sorted(
+            p_cards,
+            key=lambda c: (rarity_rank.get(c.get("variant", "Common"), 1), int(c.get("level", 1)), int(c.get("xp", 0))),
+            reverse=True,
+        )[:5]
+
+        st.markdown("**🌟 Top 5 Showcase Cards**")
+        for row_i in range(0, len(best_cards), 2):
+            pair = best_cards[row_i : row_i + 2]
+            cols = st.columns(2, gap="small")
+            for c_i, sc in enumerate(pair):
+                with cols[c_i]:
+                    render_collectible_card(sc, locked=False, clickable_uid=None, compact=True)
