@@ -2496,13 +2496,14 @@ if active_nav:
 if current_tab == "🏠 MAIN":
     if st.button("🚪 Log Out", use_container_width=True):
         old_u = st.session_state.get("username", "")
-    for k in list(st.session_state.keys()):
-        del st.session_state[k]
-    st.session_state["just_logged_out"] = True
-    st.session_state["logged_out_user"] = old_u
-    st.session_state["game_started"] = False
-    st.query_params.clear()
-    st.rerun()
+        for k in list(st.session_state.keys()):
+            del st.session_state[k]
+        st.session_state["just_logged_out"] = True
+        st.session_state["logged_out_user"] = old_u
+        st.session_state["game_started"] = False
+        st.query_params.clear()
+        st.rerun()
+
 
 
 
