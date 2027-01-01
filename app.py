@@ -785,6 +785,20 @@ def get_club_fixture(club_name, mw=None):
 
 st.set_page_config(page_title="Tako's Fantasy Football", page_icon="⚽", layout="wide")
 
+DEFAULT_SESSION_STATE = {
+    "username": "",
+    "club_name": "",
+    "club_id": None,
+    "coins": 0,
+    "owned_cards": [],
+    "pitch_lineup": {},
+    "pitch_captain": None,
+}
+for k, v in DEFAULT_SESSION_STATE.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
+
+
 def detect_device_mode():
     if "is_mobile" not in st.session_state:
         st.session_state.is_mobile = False
@@ -1329,6 +1343,9 @@ if "game_started" not in st.session_state:
         st.rerun()
 
         st.stop()
+
+raw_club = st.session_state.get("club_name") or ""
+clean_club = raw_club.split(" (")[0] if raw_club else ""
 
 
 
