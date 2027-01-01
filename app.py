@@ -2195,7 +2195,44 @@ def show_card_details_modal(card, is_owned=True):
     left_col, right_col = st.columns([1, 1.55], gap="large")
 
     with left_col:
-        render_collectible_card(card, locked=False, clickable_uid=None, compact=False)
+        v_key = card.get("variant", "Common")
+        st_cfg = CARD_STYLES.get(v_key, CARD_STYLES["Common"])
+        acc = st_cfg.get("accent", "#CBD5E1")
+        brd = st_cfg.get("border", "#94A3B8")
+        glw = st_cfg.get("glow", "rgba(148,163,184,0.35)")
+
+        SKIN_MAP = {
+            "Neon Pitch": ("#00FF85", "linear-gradient(135deg,#00FF85,#059669)", "rgba(0,255,133,0.65)"),
+            "Cyber Void": ("#38BDF8", "linear-gradient(135deg,#38BDF8,#A855F7,#EC4899)", "rgba(168,85,247,0.70)"),
+            "24K Gold Leaf": ("#FBBF24", "linear-gradient(135deg,#FDE047,#D97706)", "rgba(251,191,36,0.75)"),
+            "Inferno Lava": ("#F97316", "linear-gradient(135deg,#EF4444,#F97316,#FACC15)", "rgba(239,68,68,0.80)"),
+        }
+        eq_s = card.get("skin", "")
+        if eq_s in SKIN_MAP:
+            acc, brd, glw = SKIN_MAP[eq_s]
+
+        p_img = card.get("photo", "")
+        img_html = (
+            f'<img src="{p_img}" style="width:128px;height:128px;object-fit:cover;border-radius:50%;border:3px solid {acc};margin:12px auto;display:block;background:#090D16;" />'
+            if p_img
+            else f'<div style="width:128px;height:128px;border-radius:50%;border:3px solid {acc};margin:12px auto;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:900;color:{acc};background:#090D16;">{card.get("pos","MID")}</div>'
+        )
+        skin_pill = f'<div style="font-size:10px;font-weight:900;color:{acc};margin-top:6px;">🎨 {eq_s.upper()}</div>' if eq_s else ""
+
+        preview_html = (
+            f'<div style="background:{brd};padding:3px;border-radius:18px;box-shadow:0 0 28px {glw};max-width:250px;margin:0 auto;">'
+            f'<div style="background:linear-gradient(165deg,#131A29 0%,#080B11 100%);border-radius:15px;padding:16px 12px;text-align:center;">'
+            f'<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:900;color:{acc};">'
+            f'<span>{card.get("pos","MID")} &bull; LV.{card.get("level",1)}</span><span>{v_key.upper()}</span></div>'
+            f'{img_html}'
+            f'<div style="font-size:18px;font-weight:900;color:#FFFFFF;margin-top:4px;">{card.get("name","Player")}</div>'
+            f'<div style="font-size:12px;color:#94A3B8;margin-top:2px;">{str(card.get("club","")).split(" (")[0]}</div>'
+            f'<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1);font-size:11px;font-weight:800;color:#00FF85;">TARGET: {target} PTS</div>'
+            f'{skin_pill}'
+            f'</div></div>'
+        )
+        st.markdown(preview_html, unsafe_allow_html=True)
+
 
     with right_col:
         st.markdown(f"## {card['name']}")
