@@ -815,9 +815,20 @@ for key, default_val in DEFAULT_STATE.items():
         st.session_state[key] = default_val
 
 
+DEFAULT_SESSION_STATE = {
+    "username": "",
+    "club_name": "",
+    "club_id": None,
+    "coins": 0,
+    "owned_cards": [],
+    "pitch_lineup": {},
+    "pitch_captain": None,
+}
 for k, v in DEFAULT_SESSION_STATE.items():
     if k not in st.session_state:
         st.session_state[k] = v
+
+
 
 
 def detect_device_mode():
