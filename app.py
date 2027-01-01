@@ -2194,9 +2194,8 @@ def show_card_details_modal(card, is_owned=True):
     target, forgive, style = get_card_stats(card)
     left_col, right_col = st.columns([1, 1.55], gap="large")
 
-    with left_col:
-        render_collectible_card(card, locked=False, clickable_uid=None, compact=False)
-
+with left_col:
+    render_collectible_card(card, locked=False, clickable_uid=None, compact=False)
 
     with right_col:
         st.markdown(f"## {card['name']}")
