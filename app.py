@@ -2205,27 +2205,53 @@ def show_card_details_modal(card, is_owned=True):
         st.write(f"**🔥 Survival Streak:** `{card.get('survival_streak', 0)}` matchweek(s)")
         st.progress(min(1.0, card.get("xp", 0) / 100), text=f"Level XP Progress: {card.get('xp', 0)} / 100 XP")
 
-            # --- LAST 5 GAMES FORM STRIP ---
-        last_5 = get_player_last_5_scores(card.get("name", ""), card.get("club", ""), card.get("pos", "MID"))
-        st.markdown("<div style='font-size:11px; font-weight:800; color:#94A3B8; letter-spacing:1px; margin:10px 0 6px 0;'>LAST 5 GAMES FORM (BASE MATCH PTS)</div>", unsafe_allow_html=True)
+                # --- LAST 5 GAMES FORM STRIP + SEASON AVERAGE ---
+        res_l5 = get_player_last_5_scores(
+            card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
+        )
+        if isinstance(res_l5, tuple) and len(res_l5) == 3:
+            last_5, season_avg, apps_cnt = res_l5
+        elif isinstance(res_l5, tuple) and len(res_l5) == 2:
+            last_5, season_avg = res_l5
+            if not isinstance(last_5, list):
+                last_5 = []
+            apps_cnt = sum(1 for g in last_5 if isinstance(g, dict) and not g.get("dnp"))
+        else:
+            last_5, season_avg, apps_cnt = [], 0.0, 0
 
-        if not last_5:
+        avg_badge = (
+            f'<span style="background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.45); '
+            f'color:#38BDF8; padding:2px 8px; border-radius:999px; font-size:10px; font-weight:900;">'
+            f'SEASON AVG: {float(season_avg):.1f} PTS ({apps_cnt} GP)</span>'
+            if apps_cnt > 0
+            else '<span style="color:#64748B; font-size:10px; font-weight:800;">SEASON AVG: N/A</span>'
+        )
+        st.markdown(
+            f'<div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 6px 0;">'
+            f'<span style="font-size:11px; font-weight:800; color:#94A3B8; letter-spacing:1px;">LAST 5 GAMES FORM</span>'
+            f'{avg_badge}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        valid_games = [g for g in last_5 if isinstance(g, dict)]
+        if not valid_games:
             st.caption("No logged match data yet for this player.")
         else:
             pills_html = '<div style="display:grid; grid-template-columns: repeat(5, 1fr); gap:8px; margin-bottom:8px;">'
-            for g in last_5:
-                if g["dnp"]:
+            for g in valid_games:
+                if g.get("dnp"):
                     p_col, p_bg, score_lbl = "#64748B", "#0F131C", "DNP"
-                elif g["pts"] >= target:
-                    p_col, p_bg, score_lbl = "#00FF85", "rgba(0,255,133,0.12)", f"{g['pts']:.1f}"
-                elif g["pts"] >= 35.0:
-                    p_col, p_bg, score_lbl = "#FACC15", "rgba(250,204,21,0.10)", f"{g['pts']:.1f}"
+                elif float(g.get("pts", 0)) >= target:
+                    p_col, p_bg, score_lbl = "#00FF85", "rgba(0,255,133,0.12)", f"{float(g.get('pts', 0)):.1f}"
+                elif float(g.get("pts", 0)) >= 35.0:
+                    p_col, p_bg, score_lbl = "#FACC15", "rgba(250,204,21,0.10)", f"{float(g.get('pts', 0)):.1f}"
                 else:
-                    p_col, p_bg, score_lbl = "#F87171", "rgba(248,113,113,0.10)", f"{g['pts']:.1f}"
+                    p_col, p_bg, score_lbl = "#F87171", "rgba(248,113,113,0.10)", f"{float(g.get('pts', 0)):.1f}"
 
                 pills_html += (
                     f'<div style="background:{p_bg}; border:1px solid {p_col}; border-radius:8px; padding:7px 4px; text-align:center;">'
-                    f'<div style="font-size:9px; font-weight:800; color:#94A3B8;">MW{g["mw"]} &bull; {g["opp"]}</div>'
+                    f'<div style="font-size:9px; font-weight:800; color:#94A3B8;">MW{g.get("mw", "-")} &bull; {g.get("opp", "---")}</div>'
                     f'<div style="font-size:15px; font-weight:900; color:{p_col}; margin-top:2px;">{score_lbl}</div>'
                     f'</div>'
                 )
@@ -2466,12 +2492,16 @@ if active_nav:
 
 # MENU 1: CLUBHOUSE WITH OFFICIAL TEAM LOGOS
 if current_tab == "🏠 MAIN":
-    if st.button("🚪 Save & Switch Manager"):
-        save_user_profile()
-        st.query_params.clear()
-        for key in list(st.session_state.keys()):
-            del st.session_state[key]
-        st.rerun()
+    if st.button("🚪 Log Out", use_container_width=True):
+        for k in list(st.session_state.keys()):
+            del st.session_state[k]
+    st.session_state["just_logged_out"] = True
+    st.session_state["game_started"] = False
+    if "user" in st.query_params:
+        del st.query_params["user"]
+    st.query_params.clear()
+    st.rerun()
+
     
     home_feed = get_club_fixture(clean_club)
     opp_name = home_feed["opp_name"]
