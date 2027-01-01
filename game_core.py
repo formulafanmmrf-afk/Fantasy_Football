@@ -252,6 +252,42 @@ def sb_delete(table, filter_col, filter_val):
     except Exception:
         return None
 
+# --- 4. CLUB INBOX HELPERS ---
+def push_inbox_alert(target_user, category, title, body):
+    if target_user:
+        sb_insert("Inbox", {
+            "username": target_user,
+            "category": category,
+            "title": title,
+            "body": body,
+            "is_read": False,
+        })
+
+def get_user_inbox(username):
+    if not username:
+        return []
+    rows = sb_select("Inbox", "username", username) or []
+    cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=10)
+    active = []
+    for m in rows:
+        raw_ts = str(m.get("created_at", ""))
+        expired = False
+        if raw_ts:
+            try:
+                msg_dt = _dt.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                if msg_dt.tzinfo is None:
+                    msg_dt = msg_dt.replace(tzinfo=_dt.timezone.utc)
+                expired = msg_dt < cutoff
+            except Exception:
+                pass
+        if expired and m.get("id") is not None:
+            sb_delete("Inbox", "id", m["id"])
+        else:
+            active.append(m)
+    active.sort(key=lambda x: x.get("id", 0), reverse=True)
+    return active
+
+
 # --- 5. PROFILE LOAD & SAVE ---
 def load_user_profile(username):
     sb_select.clear()
@@ -705,9 +741,9 @@ def _norm_player_key(txt):
     s = str(txt).strip().lower().replace("ß", "ss").replace("ı", "i").replace("ø", "o")
     return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def get_player_last_5_scores(player_name, club_name="", pos="MID"):
-    """Returns a list of up to 5 recent match dicts: [{'mw': 18, 'opp': 'ARS', 'pts': 62.5, 'dnp': False}, ...]"""
+    """Returns (last_5_list, season_avg, apps_count) across all logged matches."""
     all_rows = sb_select("match_results") or []
     all_rows.sort(key=lambda r: int(r.get("mw", 0)), reverse=True)
 
@@ -718,6 +754,8 @@ def get_player_last_5_scores(player_name, club_name="", pos="MID"):
     club_low = str(club_name).split(" (")[0].strip().lower()
 
     history = []
+    played_scores = []
+
     for r in all_rows:
         mw_num = int(r.get("mw", 0))
         h_team = str(r.get("home_team", ""))
@@ -737,7 +775,6 @@ def get_player_last_5_scores(player_name, club_name="", pos="MID"):
                 matched_st = st_data
                 break
 
-        # Check if this player's club played in this fixture (so DNPs show up as 0.0 / DNP too)
         club_played = club_low and (club_low in h_team.lower() or club_low in a_team.lower())
 
         if matched_st is not None:
@@ -748,15 +785,17 @@ def get_player_last_5_scores(player_name, club_name="", pos="MID"):
             pts = 0.0 if mins <= 0 else round(float(
                 matched_st.get("pts") or calculate_sorare_points(pos, matched_st, clean_sheet=(gc == 0), goals_conceded=gc)
             ), 1)
-            history.append({"mw": mw_num, "opp": opp_name[:3].upper(), "pts": pts, "dnp": (mins <= 0)})
-        elif club_played:
+            if mins > 0:
+                played_scores.append(pts)
+            if len(history) < 5:
+                history.append({"mw": mw_num, "opp": opp_name[:3].upper(), "pts": pts, "dnp": (mins <= 0)})
+        elif club_played and len(history) < 5:
             opp_name = a_team if club_low in h_team.lower() else h_team
             history.append({"mw": mw_num, "opp": opp_name[:3].upper(), "pts": 0.0, "dnp": True})
 
-        if len(history) >= 5:
-            break
+    season_avg = round(sum(played_scores) / len(played_scores), 1) if played_scores else 0.0
+    return list(reversed(history)), season_avg, len(played_scores)
 
-    return list(reversed(history))
 
 
 

@@ -205,41 +205,7 @@ def open_mobile_inspector(card):
     st.markdown(f"### {card.get('name')} ({var})")
     st.caption(f"{card.get('pos', 'MID')} • {str(card.get('club', '')).split(' (')[0]} • Lv.{lvl}/15 ({xp}/100 XP) • Target {target}")
 
-    # Last 5 Games + Season Average
-    last_5, season_avg, apps_cnt = get_player_last_5_scores(
-        card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
-    )
-    avg_txt = f"SEASON AVG: {season_avg:.1f} ({apps_cnt} GP)" if apps_cnt > 0 else "SEASON AVG: N/A"
-    st.markdown(
-        f'<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px 0;">'
-        f'<span style="font-size:10px;font-weight:800;color:#94A3B8;">LAST 5 GAMES</span>'
-        f'<span style="font-size:10px;font-weight:900;color:#38BDF8;">{avg_txt}</span>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-    if not last_5:
-        st.caption("No logged match data yet.")
-    else:
-        pills = '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:8px;">'
-        for g in last_5:
-            if g["dnp"]:
-                c_hex, lbl = "#64748B", "DNP"
-            elif g["pts"] >= target:
-                c_hex, lbl = "#00FF85", f"{g['pts']:.1f}"
-            elif g["pts"] >= 35.0:
-                c_hex, lbl = "#FACC15", f"{g['pts']:.1f}"
-            else:
-                c_hex, lbl = "#F87171", f"{g['pts']:.1f}"
-            pills += (
-                f'<div style="background:#111620;border:1px solid {c_hex};border-radius:6px;padding:4px 2px;text-align:center;">'
-                f'<div style="font-size:8px;color:#94A3B8;">MW{g["mw"]}</div>'
-                f'<div style="font-size:12px;font-weight:900;color:{c_hex};">{lbl}</div>'
-                f'</div>'
-            )
-        pills += "</div>"
-        st.markdown(pills, unsafe_allow_html=True)
-
-    # Equip Card Skin (1 Copy per Player)
+    # 1. Equip Card Skin (1 Copy per Player)
     owned_all = st.session_state.get("owned_cards", [])
     unlocked_skins = list(st.session_state.get("owned_skins", []))
     equipped_counts = {}
@@ -248,19 +214,16 @@ def open_mobile_inspector(card):
         if s_eq:
             equipped_counts[s_eq] = equipped_counts.get(s_eq, 0) + 1
     for s_eq, cnt in equipped_counts.items():
-        while unlocked_skins.count(s_eq) < cnt:
+        while unlocked_skins.count(s_eq) < cnt: 
             unlocked_skins.append(s_eq)
     st.session_state["owned_skins"] = unlocked_skins
 
     curr_skin = card.get("skin", "")
     avail_skins = ["None"]
     for s_name in sorted(set(unlocked_skins)):
-        total_copies = unlocked_skins.count(s_name)
-        used_by_others = sum(
-            1 for oc in owned_all
-            if oc.get("skin") == s_name and str(oc.get("uid")) != str(card.get("uid"))
-        )
-        if total_copies > used_by_others:
+        if unlocked_skins.count(s_name) > sum(
+            1 for oc in owned_all if oc.get("skin") == s_name and str(oc.get("uid")) != str(card.get("uid"))
+        ):
             avail_skins.append(s_name)
     if curr_skin and curr_skin not in avail_skins:
         avail_skins.append(curr_skin)
@@ -281,10 +244,74 @@ def open_mobile_inspector(card):
         save_user_profile()
         st.rerun()
 
-    # --- LAST 5 GAMES FORM + SEASON AVERAGE ---
-    last_5, season_avg, apps_cnt = get_player_last_5_scores(
+    # 2. Last 5 Games + Season Average
+    res_l5 = get_player_last_5_scores(
         card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
     )
+    if isinstance(res_l5, tuple) and len(res_l5) == 3:
+        last_5, season_avg, apps_cnt = res_l5
+    elif isinstance(res_l5, tuple) and len(res_l5) == 2:
+        last_5, season_avg = res_l5
+        if not isinstance(last_5, list):
+            last_5 = []
+        apps_cnt = sum(1 for g in last_5 if isinstance(g, dict) and not g.get("dnp"))
+    else:
+        last_5, season_avg, apps_cnt = [], 0.0, 0
+
+
+    avg_txt = f"SEASON AVG: {float(season_avg):.1f} PTS ({apps_cnt} GP)" if apps_cnt > 0 else "SEASON AVG: N/A"
+    st.markdown(
+        f'<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px 0;">'
+        f'<span style="font-size:10px;font-weight:800;color:#94A3B8;">LAST 5 GAMES</span>'
+        f'<span style="font-size:10px;font-weight:900;color:#38BDF8;">{avg_txt}</span></div>',
+        unsafe_allow_html=True,
+    )
+    if not last_5:
+        st.caption("No logged match data yet.")
+    else:
+        pills = '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:8px;">'
+        for g in last_5:
+            if not isinstance(g, dict):
+                continue
+            p_col = "#64748B" if g.get("dnp") else ("#00FF85" if g.get("pts", 0) >= target else ("#FACC15" if g.get("pts", 0) >= 35.0 else "#F87171"))
+            lbl = "DNP" if g.get("dnp") else f"{float(g.get('pts', 0)):.1f}"
+            pills += (
+                f'<div style="background:#111620;border:1px solid {p_col};border-radius:7px;padding:5px 2px;text-align:center;">'
+                f'<div style="font-size:8px;color:#94A3B8;font-weight:800;">MW{g.get("mw", "-")}</div>'
+                f'<div style="font-size:12px;font-weight:900;color:{p_col};">{lbl}</div></div>'
+            )
+        pills += "</div>"
+        st.markdown(pills, unsafe_allow_html=True)
+
+    # 4. Quick Sell
+    qs_values = {"Common": 15, "Uncommon": 35, "Rare": 75, "Epic": 150, "TOTW": 200, "UCL": 250, "TOTS": 350, "UNIQUE": 600}
+    sell_val = qs_values.get(var, 15) + (lvl - 1) * 20
+    in_lineup = str(card.get("uid")) in {str(u) for u in st.session_state.get("pitch_lineup", [])}
+    if in_lineup:
+        st.button("🛡️ In Starting 5-a-Side", key=f"mob_qs_lk_{card.get('uid','c')}", disabled=True, use_container_width=True)
+    else:
+        if st.button(f"💰 Quick Sell • +🪙 {sell_val}", key=f"mob_qs_{card.get('uid','c')}", use_container_width=True):
+            st.session_state.owned_cards = [c for c in st.session_state.owned_cards if str(c.get("uid")) != str(card.get("uid"))]
+            st.session_state.coins += sell_val
+            st.session_state.scouting_points = st.session_state.coins
+            save_user_profile()
+            st.rerun()
+
+    # --- LAST 5 GAMES FORM + SEASON AVERAGE ---
+    res_l5 = get_player_last_5_scores(
+        card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
+    )
+    if isinstance(res_l5, tuple) and len(res_l5) == 3:
+        last_5, season_avg, apps_cnt = res_l5
+    elif isinstance(res_l5, tuple) and len(res_l5) == 2:
+        last_5, season_avg = res_l5
+        if not isinstance(last_5, list):
+            last_5 = []
+        apps_cnt = sum(1 for g in last_5 if isinstance(g, dict) and not g.get("dnp"))
+    else:
+        last_5, season_avg, apps_cnt = [], 0.0, 0
+
+        card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
     avg_txt = f"SEASON AVG: {season_avg:.1f} PTS ({apps_cnt} GP)" if apps_cnt > 0 else "SEASON AVG: N/A"
     st.markdown(
         f'<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px 0;">'
@@ -321,19 +348,6 @@ def open_mobile_inspector(card):
     else:
         st.info("⭐ MAX LEVEL REACHED (Lv.15)")
 
-    # --- QUICK SELL ---
-    qs_values = {"Common": 15, "Uncommon": 35, "Rare": 75, "Epic": 150, "TOTW": 200, "UCL": 250, "TOTS": 350, "UNIQUE": 600}
-    sell_val = qs_values.get(var, 15) + (lvl - 1) * 20
-    in_lineup = str(card.get("uid")) in {str(u) for u in st.session_state.get("pitch_lineup", [])}
-    if in_lineup:
-        st.button("🛡️ In Starting 5-a-Side", key=f"mob_qs_lk_{card.get('uid','c')}", disabled=True, use_container_width=True)
-    else:
-        if st.button(f"💰 Quick Sell • +🪙 {sell_val}", key=f"mob_qs_{card.get('uid','c')}", use_container_width=True):
-            st.session_state.owned_cards = [c for c in st.session_state.owned_cards if str(c.get("uid")) != str(card.get("uid"))]
-            st.session_state.coins += sell_val
-            st.session_state.scouting_points = st.session_state.coins
-            save_user_profile()
-            st.rerun()
 
 
 def render_mobile_card(card, badge=None, is_cap=False, inspect_key=None):
