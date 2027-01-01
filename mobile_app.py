@@ -295,44 +295,6 @@ def open_mobile_inspector(card):
         save_user_profile()
         st.rerun()
 
-    # 2. Last 5 Games + Season Average
-    res_l5 = get_player_last_5_scores(
-        card.get("name", ""), card.get("club", ""), card.get("pos", "MID")
-    )
-    if isinstance(res_l5, tuple) and len(res_l5) == 3:
-        last_5, season_avg, apps_cnt = res_l5
-    elif isinstance(res_l5, tuple) and len(res_l5) == 2:
-        last_5, season_avg = res_l5
-        if not isinstance(last_5, list):
-            last_5 = []
-        apps_cnt = sum(1 for g in last_5 if isinstance(g, dict) and not g.get("dnp"))
-    else:
-        last_5, season_avg, apps_cnt = [], 0.0, 0
-
-
-    avg_txt = f"SEASON AVG: {float(season_avg):.1f} PTS ({apps_cnt} GP)" if apps_cnt > 0 else "SEASON AVG: N/A"
-    st.markdown(
-        f'<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px 0;">'
-        f'<span style="font-size:10px;font-weight:800;color:#94A3B8;">LAST 5 GAMES</span>'
-        f'<span style="font-size:10px;font-weight:900;color:#38BDF8;">{avg_txt}</span></div>',
-        unsafe_allow_html=True,
-    )
-    if not last_5:
-        st.caption("No logged match data yet.")
-    else:
-        pills = '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:8px;">'
-        for g in last_5:
-            if not isinstance(g, dict):
-                continue
-            p_col = "#64748B" if g.get("dnp") else ("#00FF85" if g.get("pts", 0) >= target else ("#FACC15" if g.get("pts", 0) >= 35.0 else "#F87171"))
-            lbl = "DNP" if g.get("dnp") else f"{float(g.get('pts', 0)):.1f}"
-            pills += (
-                f'<div style="background:#111620;border:1px solid {p_col};border-radius:7px;padding:5px 2px;text-align:center;">'
-                f'<div style="font-size:8px;color:#94A3B8;font-weight:800;">MW{g.get("mw", "-")}</div>'
-                f'<div style="font-size:12px;font-weight:900;color:{p_col};">{lbl}</div></div>'
-            )
-        pills += "</div>"
-        st.markdown(pills, unsafe_allow_html=True)
 
     # 4. Quick Sell
     qs_values = {"Common": 15, "Uncommon": 35, "Rare": 75, "Epic": 150, "TOTW": 200, "UCL": 250, "TOTS": 350, "UNIQUE": 600}
