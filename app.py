@@ -408,20 +408,20 @@ def render_collectible_card(card, locked=False, showcase=False, clickable_uid=No
         if st.button(" ", key=btn_key):
             owned_list = st.session_state.get("owned_cards", [])
             owned_match = next(
-        (
-            c for c in owned_list
-            if str(c.get("uid")) == str(clickable_uid)
-            or (
-                c.get("name", "").strip().lower() == card.get("name", "").strip().lower()
-                and c.get("variant", "Common") == v_key
+                (
+                    c for c in owned_list
+                    if str(c.get("uid")) == str(clickable_uid)
+                    or (
+                        c.get("name", "").strip().lower() == card.get("name", "").strip().lower()
+                        and c.get("variant", "Common") == v_key
+                    )
+                ),
+                None,
             )
-        ),
-        None,
-    )
-    if owned_match:
-        show_card_details_modal(owned_match, is_owned=True)
-    else:
-        show_card_details_modal(dict(card), is_owned=False)
+            if owned_match:
+                show_card_details_modal(owned_match, is_owned=True)
+            else:
+                show_card_details_modal(dict(card), is_owned=False)
 
 
     
