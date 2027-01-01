@@ -785,15 +785,36 @@ def get_club_fixture(club_name, mw=None):
 
 st.set_page_config(page_title="Tako's Fantasy Football", page_icon="⚽", layout="wide")
 
-DEFAULT_SESSION_STATE = {
+DEFAULT_STATE = {
     "username": "",
     "club_name": "",
     "club_id": None,
-    "coins": 0,
+    "coins": 500,
     "owned_cards": [],
+    "locked_stars": [],
+    "matchweek": 1,
+    "scored_mw": 0,
+    "total_pts": 0.0,
+    "last_mw_score": 0.0,
     "pitch_lineup": {},
     "pitch_captain": None,
+    "active_chip": None,
+    "submitted_squad_mw": 0,
+    "owned_skins": [],
+    "daily_streak": 0,
+    "last_daily_claim": "",
+    "last_free_pack_date": "",
+    "claimed_daily_missions": [],
+    "claimed_quests": [],
+    "claimed_sbcs": [],
+    "league_pts": 0,
 }
+
+for key, default_val in DEFAULT_STATE.items():
+    if key not in st.session_state:
+        st.session_state[key] = default_val
+
+
 for k, v in DEFAULT_SESSION_STATE.items():
     if k not in st.session_state:
         st.session_state[k] = v
@@ -1378,7 +1399,7 @@ hud_html = (
     '<div style="color:#FFFFFF; font-size:19px; font-weight:900; margin-top:4px;">📅 Gameweek ' + str(st.session_state.matchweek) + '</div></div>'
     '<div style="background:rgba(11,18,32,0.92); border:1px solid #334155; border-top:3px solid #FBBF24; border-radius:10px; padding:12px; text-align:center;">'
     '<div style="color:#94A3B8; font-size:11px; font-weight:bold;">SEASON SCORE</div>'
-    '<div style="color:#FFFFFF; font-size:19px; font-weight:900; margin-top:4px;">🏆 ' + str(st.session_state.total_pts) + ' pts</div></div>'
+    '<div style="color:#FFFFFF; font-size:19px; font-weight:900; margin-top:4px;">🏆 ' + str(st.session_state.get("total_pts", 0)) + ' pts</div></div>'
     '<div style="background:rgba(11,18,32,0.92); border:1px solid #334155; border-top:3px solid #A855F7; border-radius:10px; padding:12px; text-align:center;">'
     '<div style="color:#94A3B8; font-size:11px; font-weight:bold;">SCOUT COINS (SHOP)</div>'
     '<div style="color:#00E676; font-size:19px; font-weight:900; margin-top:4px;">🪙 ' + str(st.session_state.scouting_points) + ' Coins</div></div>'
