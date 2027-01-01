@@ -53,7 +53,7 @@ except Exception:
 
 # If app.py has a hardcoded key variable instead of st.secrets, paste it here:
 if not API_KEY:
-    API_KEY = "PASTE_YOUR_KEY_FROM_APP_PY_HERE"
+    API_KEY = "aa720f8f031ef5c4e7332f980d1a316bE"
 
 REAL_STARS = {
     "Saka", "Havertz", "Rice", "Saliba", "Raya", "Odegaard", "Gabriel",

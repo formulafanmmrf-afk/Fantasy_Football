@@ -1645,6 +1645,14 @@ def generate_pack_cards(pack_key: str) -> list:
             totw_names = {n.lower() for n, c in WEEKLY_TOTW if clean_club.lower() in c.lower() or c.lower() in clean_club.lower()}
             elig = [p for p in squad if any(tn in p["name"].lower() for tn in totw_names)] or squad
 
+            if not elig:
+                elig = st.session_state.get("locked_stars") or st.session_state.get("owned_cards") or [
+                {"uid": f"fb_{random.randint(1000,9999)}", "name": "B. Saka", "pos": "FWD", "club": "Arsenal", "team_id": 42, "photo": "", "num": 7}
+            ]
+        base_p = random.choice(elig)
+
+
+
         base_p = random.choice(elig)
         new_card = dict(base_p)
         new_card["uid"] = f"{base_p.get('id', 'p')}_{uuid.uuid4().hex[:6]}"
