@@ -104,9 +104,8 @@ UNIQUE_CLUB_STARS = {
     "Sunderland": ["Roefes", "Mukiele", "Isidor"],
     "Coventry City": ["Rushworth", "Rudoni", "Van ewijk"],
 }
-
-@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
-def fetch_club_squad(team_id, api_key, club_label):
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_club_squad(team_id: int, api_key: str, club_name: str):
     url = "https://" + "v3.football.api-sports.io/players/squads"
     headers = {"x-apisports-key": api_key.strip()}
     try:
