@@ -1293,8 +1293,10 @@ if "game_started" not in st.session_state:
         chosen_club_name = st.selectbox("Choose Club (for New Managers):", list(CLUBS.keys()))
 
         if st.button("🚀Enter Clubhouse", type="primary"):
-            clean_user = username_input.strip()
-        if not clean_user:
+            clean_user = (username_input or "").strip()  # Replace username_input with your actual text_input variable name
+            if not clean_user:
+                st.warning("Please enter a manager name.")
+
             st.warning("Please enter a manager name.")
         else:
             with st.spinner("Creating club and scouting starter squad..."):
