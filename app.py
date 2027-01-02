@@ -966,8 +966,8 @@ def get_transparent_player_b64(photo_url):
     except Exception:
         return photo_url
 
-@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
-def fetch_club_squad(team_id, api_key, club_label):
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_club_squad(team_id: int, api_key: str, club_name: str):
     url = "https://" + "v3.football.api-sports.io/players/squads"
     headers = {"x-apisports-key": api_key.strip()}
     
@@ -989,7 +989,7 @@ def fetch_club_squad(team_id, api_key, club_label):
             "num": p.get("number") or (idx + 1),
             "photo": p.get("photo", ""),
             "pos": pos,
-            "club": club_label,
+            "club": club_name   ,
             "team_id": team_id,
             "variant": variant,
             "base_target": BASE_TARGETS[variant],
