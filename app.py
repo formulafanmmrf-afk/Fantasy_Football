@@ -1261,11 +1261,11 @@ def claim_free_loan_pack():
 
 if "game_started" not in st.session_state:
     # 1. AUTO-LOGIN: Only runs if ?user= is in the URL AND you didn't just click Log Out!
-        saved_user = st.query_params.get("user", "").strip()
-        if saved_user and not st.session_state.get("just_logged_out", False):
-            sb_select.clear()
-            if load_user_profile(saved_user) and st.session_state.get("owned_cards"):
-                st.session_state.game_started = True
+    saved_user = st.query_params.get("user", "").strip()
+    if saved_user and not st.session_state.get("just_logged_out", False):
+        sb_select.clear()
+        if load_user_profile(saved_user) and st.session_state.get("owned_cards"):
+            st.session_state.game_started = True
 
             if st.query_params.get("inspect_uid"):
                 st.session_state.active_nav = "🃏 MY COLLECTION"
@@ -1287,110 +1287,93 @@ if "game_started" not in st.session_state:
             st.rerun()
 
     # 2. SINGLE LOGIN SCREEN (Shown on first visit or right after Log Out)
-        st.title("⚽ Tako's Fantasy Football")
-        st.write("Enter your **Manager Username** to load a saved career or start a brand-new club!")
-        mgr_name = st.text_input("Manager Username (case-sensitive):").strip()
-        chosen_club_name = st.selectbox("Choose Club (for New Managers):", list(CLUBS.keys()))
+    st.title("⚽ Tako's Fantasy Football")
+    st.write("Enter your **Manager Username** to load a saved career or start a brand-new club!")
+    mgr_name = st.text_input("Manager Username (case-sensitive):").strip()
+    chosen_club_name = st.selectbox("Choose Club (for New Managers):", list(CLUBS.keys()))
 
-        if st.button("🚀Enter Clubhouse", type="primary"):
-            clean_user = (username_input or "").strip()  # Replace username_input with your actual text_input variable name
-            if not clean_user:
-                st.warning("Please enter a manager name.")
-
+    if st.button("🚀 Enter Clubhouse", type="primary"):
+        if not mgr_name:
             st.warning("Please enter a manager name.")
         else:
-            with st.spinner("Creating club and scouting starter squad..."):
-                ok, msg = create_or_load_manager(clean_user, selected_club_id)
-        if ok:
-            st.session_state["username"] = clean_user
-            st.session_state["logged_in"] = True
-            st.rerun()
-        else:
-            st.error(f"Could not enter clubhouse: {msg}")
+            with st.spinner("Loading clubhouse..."):
+                sb_select.clear()
+                if load_user_profile(mgr_name) and st.session_state.get("owned_cards"):
+                    st.session_state.game_started = True
+                    st.session_state.just_logged_out = False
+                    pl_ids = set(CLUBS.values())
+                    saved_opp = tuple(st.session_state.get("next_opponent", ("Chelsea", 49)))
+                    if saved_opp[1] not in pl_ids:
+                        saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != st.session_state.club_id])
+                    st.session_state.next_opponent = saved_opp
+                    st.toast("Welcome back, " + mgr_name + "!", icon="👋")
+                    st.rerun()
+                else:
+                    clean_name = chosen_club_name.split(" (")[0]
+                    tid = CLUBS[chosen_club_name]
+                    all_players = fetch_club_squad(tid, API_KEY, clean_name)
+                    if not all_players:
+                        st.error("⚠️ Could not load squad. Check your API_KEY or daily API quota!")
+                        st.stop()
 
+                    starter_cards = [p for p in all_players if p["variant"] == "Common" and p["pos"] != "GK"]
+                    locked_stars = [p for p in all_players if p not in starter_cards]
 
-        if load_user_profile(mgr_name) and st.session_state.get("owned_cards"):
-            st.session_state.game_started = True
-            pl_ids = set(CLUBS.values())
-            saved_opp = tuple(st.session_state.get("next_opponent", ("Chelsea", 49)))
-            if saved_opp[1] not in pl_ids:
-                saved_opp = random.choice([(n, i) for n, i in CLUBS.items() if i != st.session_state.club_id])
-            st.session_state.next_opponent = saved_opp
-            st.toast("Welcome back, " + mgr_name + "!", icon="👋")
-            st.rerun()
-        else:
-            clean_name = chosen_club_name.split(" (")[0]
-            tid = CLUBS[chosen_club_name]
-            all_players = fetch_club_squad(tid, API_KEY, clean_name)
-            if not all_players:
-                st.error("⚠️ Could not load squad. Check your API_KEY!")
-                st.stop()
-            # ... (your new manager starter squad setup) ...
-            save_user_profile()
-            st.rerun()
-
-            st.stop()
-
-
-            starter_cards = [p for p in all_players if p["variant"] == "Common" and p["pos"] != "GK"]
-            locked_stars = [p for p in all_players if p not in starter_cards]
-
-            top_gks = {
-                "raya", "martinez", "flekken", "verbruggen", "sanchez", "henderson",
-                "pickford", "leno", "muric", "hermansen", "meslier", "alisson",
-                "ederson", "onana", "pope", "sels", "vicario", "areola", "sa"
-            }
-            chosen_gk_idx = None
-            for i, p in enumerate(locked_stars):
-                if p["pos"] == "GK" and (any(gk in p["name"].lower() for gk in top_gks) or p["num"] == 1):
-                    chosen_gk_idx = i
-                    break
-            if chosen_gk_idx is None:
-                for i, p in enumerate(locked_stars):   
-                    if p["pos"] == "GK":
-                        chosen_gk_idx = i
-                        break
-            if chosen_gk_idx is not None:
-                starter_cards.append(locked_stars.pop(chosen_gk_idx))
-
-            for req_pos in ["DEF", "MID", "FWD"]:
-                while sum(1 for c in starter_cards if c["pos"] == req_pos) < 2:
-                    found = False
+                    top_gks = {
+                        "raya", "martinez", "flekken", "verbruggen", "sanchez", "henderson",
+                        "pickford", "leno", "muric", "hermansen", "meslier", "alisson",
+                        "ederson", "onana", "pope", "sels", "vicario", "areola", "sa"
+                    }
+                    chosen_gk_idx = None
                     for i, p in enumerate(locked_stars):
-                        if p["pos"] == req_pos and p["variant"] in ["Common", "Uncommon"]:
-                            starter_cards.append(locked_stars.pop(i))
-                            found = True
+                        if p["pos"] == "GK" and (any(gk in p["name"].lower() for gk in top_gks) or p["num"] == 1):
+                            chosen_gk_idx = i
                             break
-                    if not found:
-                        break
+                    if chosen_gk_idx is None:
+                        for i, p in enumerate(locked_stars):
+                            if p["pos"] == "GK":
+                                chosen_gk_idx = i
+                                break
+                    if chosen_gk_idx is not None:
+                        starter_cards.append(locked_stars.pop(chosen_gk_idx))
 
-            st.session_state.game_started = True
-            st.session_state.username = mgr_name
-            st.session_state.club_name = chosen_club_name
-            st.session_state.club_id = tid
-            for _sc in starter_cards:
-                _sc["acquired_at"] = datetime.date.today().strftime("%b %d, %Y")
-            st.session_state.owned_cards = starter_cards
-            st.session_state.locked_stars = locked_stars
-            st.session_state.scouting_points = 150
-            st.session_state.matchweek = 1
-            st.session_state.total_pts = 0
-            valid_rivals = [r for r in RIVAL_TEAMS if r[1] != tid]
-            st.session_state.next_opponent = random.choice(valid_rivals)
-            st.session_state.chips = {"Iron Curtain": True, "Double XP": True, "All-Out Attack": True}
-                    # ... end of if st.button("🚀 Enter Clubhouse"): ...
-        save_user_profile()
-        st.rerun()
+                    for req_pos in ["DEF", "MID", "FWD"]:
+                        while sum(1 for c in starter_cards if c["pos"] == req_pos) < 2:
+                            found = False
+                            for i, p in enumerate(locked_stars):
+                                if p["pos"] == req_pos and p["variant"] in ["Common", "Uncommon"]:
+                                    starter_cards.append(locked_stars.pop(i))
+                                    found = True
+                                    break
+                            if not found:
+                                break
 
-        st.stop()
+                    st.session_state.game_started = True
+                    st.session_state.just_logged_out = False
+                    st.session_state.username = mgr_name
+                    st.session_state.club_name = chosen_club_name
+                    st.session_state.club_id = tid
+                    for _sc in starter_cards:
+                        _sc["acquired_at"] = datetime.date.today().strftime("%b %d, %Y")
+                    st.session_state.owned_cards = starter_cards
+                    st.session_state.locked_stars = locked_stars
+                    st.session_state.scouting_points = 150
+                    st.session_state.matchweek = 1
+                    st.session_state.total_pts = 0
+                    valid_rivals = [r for r in RIVAL_TEAMS if r[1] != tid]
+                    st.session_state.next_opponent = random.choice(valid_rivals)
+                    st.session_state.chips = {"Iron Curtain": True, "Double XP": True, "All-Out Attack": True}
+
+                    save_user_profile()
+                    st.rerun()
+
+    # Stop here until the user is logged in (prevents dashboard crashes)
+    st.stop()
 
 raw_club = st.session_state.get("club_name") or ""
 clean_club = raw_club.split(" (")[0] if raw_club else ""
+my_logo = "https://api-sports.io" + str(st.session_state.get("club_id", 42)) + ".png"
 
-
-
-clean_club = st.session_state.club_name.split(" (")[0]
-my_logo = "https://" + "media.api-sports.io/football/teams/" + str(st.session_state.club_id) + ".png"
 
 if not st.session_state.get("mw_synced_once"):
     live_mw = get_current_active_mw(st.session_state.get("scored_mw", 0))
