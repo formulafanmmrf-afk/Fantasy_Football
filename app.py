@@ -1311,10 +1311,21 @@ if "game_started" not in st.session_state:
                 else:
                     clean_name = chosen_club_name.split(" (")[0]
                     tid = CLUBS[chosen_club_name]
+
                     all_players = fetch_club_squad(tid, API_KEY, clean_name)
                     if not all_players:
-                        err_detail = st.session_state.get("last_api_error", "Check API_KEY or REAL_STARS/BASE_TARGETS")
-                        st.error(f"⚠️ Could not load squad: {err_detail}")
+                        import requests as _req
+                        _k = (API_KEY or st.secrets.get("API_KEY", "")).strip()
+                        if not _k:
+                            st.error("❌ API_KEY is completely empty! Check game_core.py and Streamlit Secrets.")
+                            st.stop()
+                        _r = _req.get(
+                            "https://api-sports.io",
+                            headers={"x-apisports-key": _k},
+                            params={"team": tid},
+                            timeout=10,
+                        ).json()
+                        st.error(f"❌ API Response for {clean_name} (ID {tid}): errors={_r.get('errors')} | results={_r.get('results')}")
                         st.stop()
 
 
