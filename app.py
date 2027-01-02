@@ -1313,8 +1313,10 @@ if "game_started" not in st.session_state:
                     tid = CLUBS[chosen_club_name]
                     all_players = fetch_club_squad(tid, API_KEY, clean_name)
                     if not all_players:
-                        st.error("⚠️ Could not load squad. Check your API_KEY or daily API quota!")
+                        err_detail = st.session_state.get("last_api_error", "Check API_KEY or REAL_STARS/BASE_TARGETS")
+                        st.error(f"⚠️ Could not load squad: {err_detail}")
                         st.stop()
+
 
                     starter_cards = [p for p in all_players if p["variant"] == "Common" and p["pos"] != "GK"]
                     locked_stars = [p for p in all_players if p not in starter_cards]

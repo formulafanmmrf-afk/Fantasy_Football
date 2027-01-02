@@ -152,7 +152,7 @@ def fetch_club_squad(team_id: int, api_key: str, club_name: str):
             "level": 1, "xp": 0, "cooldown": 0, "fails": 0, "survival_streak": 0,
         })
     return full_squad
-
+    
 
 def mint_special_card(target_rarity, api_key=None):
     key = (api_key or API_KEY).strip()
