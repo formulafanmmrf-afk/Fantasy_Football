@@ -1319,8 +1319,9 @@ if "game_started" not in st.session_state:
                         if not _k:
                             st.error("❌ API_KEY is completely empty! Check game_core.py and Streamlit Secrets.")
                             st.stop()
+                        _api_url = "https://" + "v3.football.api-sports.io/players/squads"
                         _res = _req.get(
-                            "https://api-sports.io",
+                            _api_url,
                             headers={"x-apisports-key": _k},
                             params={"team": tid},
                             timeout=10,
@@ -1331,6 +1332,7 @@ if "game_started" not in st.session_state:
                         _r = _res.json()
                         st.error(f"❌ API Response for {clean_name} (ID {tid}): errors={_r.get('errors')} | results={_r.get('results')}")
                         st.stop()
+
 
 
 
