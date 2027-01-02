@@ -968,38 +968,59 @@ def get_transparent_player_b64(photo_url):
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def fetch_club_squad(team_id: int, api_key: str, club_name: str):
+    cache_id = 1000 + int(team_id)  # Uses rows 1000+ in live_feed as a permanent roster cache
+
+    # 1. Check Supabase cache first (0 API calls!)
+    cached_rows = sb_select("live_feed", "id", cache_id)
+    if cached_rows and cached_rows[0].get("feed_json"):
+        roster = cached_rows[0]["feed_json"]
+        if isinstance(roster, list) and len(roster) > 0:
+            return roster
+
+    # 2. Fetch from API-Sports only if not cached yet
+    key = (api_key or st.secrets.get("API_KEY", "")).strip()
+    if not key:
+        return []
+
     url = "https://" + "v3.football.api-sports.io/players/squads"
-    headers = {"x-apisports-key": api_key.strip()}
-    
+    headers = {"x-apisports-key": key}
+    try:
+        res = requests.get(url, headers=headers, params={"team": team_id}, timeout=10)
+        payload = res.json()
+        raw_players = (payload.get("response") or [{}])[0].get("players", [])
+    except Exception:
+        raw_players = []
+
+    if not raw_players:
+        return []
+
     pos_map = {"Goalkeeper": "GK", "Defender": "DEF", "Midfielder": "MID", "Attacker": "FWD"}
     full_squad = []
-
     for idx, p in enumerate(raw_players):
         p_name = p.get("name", "Player")
         pos = pos_map.get(p.get("position", "Midfielder"), "MID")
         is_star = any(star.lower() in p_name.lower() for star in REAL_STARS)
-
-        # Base default tier for squad list (every player can also appear as Common, Uncommon, Rare, or Epic!)
         variant = "Rare" if is_star else "Common"
-
         full_squad.append({
-            "uid": str(team_id) + "_" + str(p.get("id", idx)) + "_" + str(idx),
+            "uid": f"{team_id}_{p.get('id', idx)}_{idx}",
             "name": p_name,
             "age": p.get("age") or 22,
             "num": p.get("number") or (idx + 1),
             "photo": p.get("photo", ""),
             "pos": pos,
-            "club": club_name   ,
+            "club": club_name,
             "team_id": team_id,
             "variant": variant,
             "base_target": BASE_TARGETS[variant],
-            "level": 1,
-            "xp": 0,
-            "cooldown": 0,
-            "fails": 0,
-            "survival_streak": 0
+            "level": 1, "xp": 0, "cooldown": 0, "fails": 0, "survival_streak": 0,
         })
+
+    # 3. Save to Supabase so future logins/packs use 0 API quota
+    if full_squad:
+        sb_upsert("live_feed", {"id": cache_id, "feed_json": full_squad})
+
     return full_squad
+
 
 # Update these 11 real-world standout performers every week!
 WEEKLY_TOTW = [
