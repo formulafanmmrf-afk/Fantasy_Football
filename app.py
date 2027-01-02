@@ -1292,14 +1292,20 @@ if "game_started" not in st.session_state:
         mgr_name = st.text_input("Manager Username (case-sensitive):").strip()
         chosen_club_name = st.selectbox("Choose Club (for New Managers):", list(CLUBS.keys()))
 
-        if st.button("🚀 Enter Clubhouse", type="primary"):
-            if not mgr_name:
-                st.error("⚠️ Please type a Manager Username first!")
-                st.stop()
+        if st.button("🚀Enter Clubhouse", type="primary"):
+            clean_user = username_input.strip()
+        if not clean_user:
+            st.warning("Please enter a manager name.")
+        else:
+            with st.spinner("Creating club and scouting starter squad..."):
+                ok, msg = create_or_load_manager(clean_user, selected_club_id)
+        if ok:
+            st.session_state["username"] = clean_user
+            st.session_state["logged_in"] = True
+            st.rerun()
+        else:
+            st.error(f"Could not enter clubhouse: {msg}")
 
-        st.session_state.just_logged_out = False
-        st.query_params["user"] = mgr_name
-        sb_select.clear()
 
         if load_user_profile(mgr_name) and st.session_state.get("owned_cards"):
             st.session_state.game_started = True
