@@ -106,17 +106,29 @@ UNIQUE_CLUB_STARS = {
 }
 @st.cache_data(ttl=86400, show_spinner=False)
 def fetch_club_squad(team_id: int, api_key: str, club_name: str):
+    key = (api_key or "").strip()
+    if not key:
+        st.session_state["last_api_error"] = "API_KEY is empty or missing in Secrets."
+        return []
+
     url = "https://" + "v3.football.api-sports.io/players/squads"
-    headers = {"x-apisports-key": api_key.strip()}
+    headers = {"x-apisports-key": key}
     try:
         res = requests.get(url, headers=headers, params={"team": team_id}, timeout=10)
         if res.status_code != 200:
+            st.session_state["last_api_error"] = f"HTTP {res.status_code}: {res.text[:150]}"
             return []
-        data = res.json().get("response", [])
+        payload = res.json()
+        if payload.get("errors"):
+            st.session_state["last_api_error"] = f"API-Sports Error: {payload['errors']}"
+            return []
+        data = payload.get("response", [])
         if not data:
+            st.session_state["last_api_error"] = f"Empty squad response for team_id={team_id}"
             return []
         raw_players = data[0].get("players", [])
-    except Exception:
+    except Exception as e:
+        st.session_state["last_api_error"] = f"Request failed: {e}"
         return []
 
     pos_map = {"Goalkeeper": "GK", "Defender": "DEF", "Midfielder": "MID", "Attacker": "FWD"}
@@ -133,13 +145,14 @@ def fetch_club_squad(team_id: int, api_key: str, club_name: str):
             "num": p.get("number") or (idx + 1),
             "photo": p.get("photo", ""),
             "pos": pos,
-            "club": club_label,
+            "club": club_name,
             "team_id": team_id,
             "variant": variant,
             "base_target": BASE_TARGETS[variant],
             "level": 1, "xp": 0, "cooldown": 0, "fails": 0, "survival_streak": 0,
         })
     return full_squad
+
 
 def mint_special_card(target_rarity, api_key=None):
     key = (api_key or API_KEY).strip()
